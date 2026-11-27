@@ -1,0 +1,273 @@
+[
+  {
+    "file": "session-20261127-161453-2475989.wav",
+    "duration_s": 20.0,
+    "identities": 3,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_B",
+        "score": 0.052,
+        "second": 0.03458448126912117
+      },
+      {
+        "identity": 2,
+        "best": "enrolled_B",
+        "score": 0.189,
+        "second": 0.0803019255399704
+      },
+      {
+        "identity": 3,
+        "best": "enrolled_B",
+        "score": 0.078,
+        "second": 0.028840376064181328
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-161917-2488385.wav",
+    "duration_s": 20.0,
+    "identities": 3,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_B",
+        "score": 0.052,
+        "second": 0.03458448126912117
+      },
+      {
+        "identity": 2,
+        "best": "enrolled_B",
+        "score": 0.189,
+        "second": 0.0803019255399704
+      },
+      {
+        "identity": 3,
+        "best": "enrolled_B",
+        "score": 0.078,
+        "second": 0.028840376064181328
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-162021-2491931.wav",
+    "duration_s": 20.0,
+    "identities": 3,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_B",
+        "score": 0.052,
+        "second": 0.03458448126912117
+      },
+      {
+        "identity": 2,
+        "best": "enrolled_B",
+        "score": 0.189,
+        "second": 0.0803019255399704
+      },
+      {
+        "identity": 3,
+        "best": "enrolled_B",
+        "score": 0.078,
+        "second": 0.028840376064181328
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-162203-2496912.wav",
+    "duration_s": 20.0,
+    "identities": 3,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_B",
+        "score": 0.052,
+        "second": 0.03458448126912117
+      },
+      {
+        "identity": 2,
+        "best": "enrolled_B",
+        "score": 0.189,
+        "second": 0.0803019255399704
+      },
+      {
+        "identity": 3,
+        "best": "enrolled_B",
+        "score": 0.078,
+        "second": 0.028840376064181328
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-162250-2496912.wav",
+    "duration_s": 120.0,
+    "identities": 2,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_A",
+        "score": 0.652,
+        "second": 0.3127824366092682
+      },
+      {
+        "identity": 2,
+        "best": "enrolled_A",
+        "score": 0.513,
+        "second": 0.28064870834350586
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-172109-2665703.wav",
+    "duration_s": 20.0,
+    "identities": 3,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_B",
+        "score": 0.052,
+        "second": 0.03458448126912117
+      },
+      {
+        "identity": 2,
+        "best": "enrolled_B",
+        "score": 0.189,
+        "second": 0.0803019255399704
+      },
+      {
+        "identity": 3,
+        "best": "enrolled_B",
+        "score": 0.078,
+        "second": 0.028840376064181328
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-183335-2824170.wav",
+    "duration_s": 8.8,
+    "identities": 1,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_A",
+        "score": 0.447,
+        "second": 0.2777833044528961
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-183401-2824170.wav",
+    "duration_s": 30.0,
+    "identities": 1,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_A",
+        "score": 0.016,
+        "second": -0.05970234051346779
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-184040-2824170.wav",
+    "duration_s": 43.5,
+    "identities": 1,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_A",
+        "score": -0.022,
+        "second": -0.062305863946676254
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-184332-2900969.wav",
+    "duration_s": 25.0,
+    "identities": 2,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_B",
+        "score": 0.056,
+        "second": 0.021619299426674843
+      },
+      {
+        "identity": 2,
+        "best": "enrolled_B",
+        "score": 0.237,
+        "second": 0.08656169474124908
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-184751-2900969.wav",
+    "duration_s": 120.0,
+    "identities": 3,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_A",
+        "score": 0.416,
+        "second": 0.20147252082824707
+      },
+      {
+        "identity": 2,
+        "best": "enrolled_A",
+        "score": 0.638,
+        "second": 0.365577757358551
+      },
+      {
+        "identity": 3,
+        "best": "enrolled_A",
+        "score": 0.201,
+        "second": 0.06605640053749084
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-191545-2958120.wav",
+    "duration_s": 120.0,
+    "identities": 2,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_A",
+        "score": 0.538,
+        "second": 0.0906364917755127
+      },
+      {
+        "identity": 2,
+        "best": "enrolled_B",
+        "score": 0.576,
+        "second": 0.18340496718883514
+      }
+    ]
+  },
+  {
+    "file": "session-20261127-192043-3008051.wav",
+    "duration_s": 60.0,
+    "identities": 3,
+    "identities_scores": [
+      {
+        "identity": 1,
+        "best": "enrolled_A",
+        "score": 0.413,
+        "second": 0.1988435685634613
+      },
+      {
+        "identity": 2,
+        "best": "enrolled_A",
+        "score": 0.576,
+        "second": 0.32053011655807495
+      },
+      {
+        "identity": 3,
+        "best": "enrolled_A",
+        "score": 0.2,
+        "second": 0.06445689499378204
+      }
+    ]
+  }
+]

@@ -1,0 +1,6 @@
+{
+  "audio_s": 20,
+  "peak_memory_mb": 4804,
+  "peak_util_pct": 100,
+  "note": "diar + large-v3 ASR + ResNet34 embeddings; 20 s stress10 clip"
+}

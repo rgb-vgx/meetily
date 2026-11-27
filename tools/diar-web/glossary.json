@@ -1,0 +1,46 @@
+{
+  "terms": [
+    "Meetily",
+    "Nemotron",
+    "PhoWhisper",
+    "Silero VAD",
+    "AI Agent",
+    "Service Meeting Note",
+    "LiteLLM",
+    "Ollama",
+    "diarization",
+    "GPU",
+    "API"
+  ],
+  "aliases": {
+    "Service Meeting Note": [
+      "Service Mixing Note",
+      "Service Meeting Nose",
+      "service meeting note"
+    ],
+    "meeting note": [
+      "mê tinh note",
+      "mê tinh nốt",
+      "mi tinh note",
+      "mitinh note",
+      "mít tinh nốt",
+      "mít tinh note"
+    ],
+    "Nemotron": [
+      "Nemo Trần",
+      "Nemo Tran",
+      "nemo tron",
+      "nemô tron",
+      "ne mo trần"
+    ],
+    "diarization": [
+      "Diary Dino",
+      "di original",
+      "đi ô ri",
+      "đi a ri"
+    ],
+    "LiteLLM": ["liteo", "lý theo", "lai ti eo"],
+    "Meetily": ["metily", "mê ti li", "me ti li"],
+    "PhoWhisper": ["pho whisper", "phô whisper", "phô uých pơ"]
+  }
+}

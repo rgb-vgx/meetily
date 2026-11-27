@@ -1,0 +1,122 @@
+{
+  "sample_rate": 16000,
+  "lines": [
+    {
+      "index": 0,
+      "speaker": "PM",
+      "voice": "vi-VN-HoaiMyNeural",
+      "pitch": "+0Hz",
+      "text": "Chào mọi người, hôm nay chúng ta họp về Service Meeting Note. Mục tiêu là chốt phạm vi bản demo trước thứ Sáu.",
+      "start": 0.5,
+      "end": 8.492
+    },
+    {
+      "index": 1,
+      "speaker": "Dev",
+      "voice": "vi-VN-NamMinhNeural",
+      "pitch": "+0Hz",
+      "text": "Phần thu âm đã chạy được mic và system audio trên Linux. Diarization realtime dùng Nemotron, độ trễ khoảng một giây.",
+      "start": 8.842,
+      "end": 17.602
+    },
+    {
+      "index": 2,
+      "speaker": "QA",
+      "voice": "en-US-AvaMultilingualNeural",
+      "pitch": "+0Hz",
+      "text": "Em đã test mười file họp tiếng Việt. Transcript khá tốt, nhưng lúc im lặng Whisper thỉnh thoảng sinh câu tiếng Anh.",
+      "start": 17.952,
+      "end": 24.984
+    },
+    {
+      "index": 3,
+      "speaker": "Design",
+      "voice": "en-US-AndrewMultilingualNeural",
+      "pitch": "+0Hz",
+      "text": "Về giao diện, em đề xuất timeline speaker ở trên và transcript ở dưới, có nút copy biên bản.",
+      "start": 25.734,
+      "end": 32.55
+    },
+    {
+      "index": 4,
+      "speaker": "Ops",
+      "voice": "en-US-BrianMultilingualNeural",
+      "pitch": "+0Hz",
+      "text": "Hạ tầng hiện có một GPU mười hai gigabyte. Nếu chạy Whisper lớn cùng diarization thì chỉ nên một phiên đồng thời.",
+      "start": 32.9,
+      "end": 41.132
+    },
+    {
+      "index": 5,
+      "speaker": "PM",
+      "voice": "vi-VN-HoaiMyNeural",
+      "pitch": "+0Hz",
+      "text": "Chốt là bản demo mặc định tiếng Việt, có cảnh báo khi độ tin cậy thấp.",
+      "start": 41.482,
+      "end": 46.186
+    },
+    {
+      "index": 6,
+      "speaker": "Dev",
+      "voice": "vi-VN-NamMinhNeural",
+      "pitch": "+0Hz",
+      "text": "Phần tóm tắt em gọi LiteLLM nội bộ; nếu chưa có thì dùng Ollama. Template lấy từ Meetily gồm tóm tắt, quyết định và action item.",
+      "start": 46.936,
+      "end": 57.376
+    },
+    {
+      "index": 7,
+      "speaker": "QA",
+      "voice": "en-US-AvaMultilingualNeural",
+      "pitch": "+0Hz",
+      "text": "Em cần thêm thời gian xử lý trên UI và log lỗi khi model không phản hồi.",
+      "start": 57.726,
+      "end": 62.19
+    },
+    {
+      "index": 8,
+      "speaker": "Design",
+      "voice": "en-US-AndrewMultilingualNeural",
+      "pitch": "+0Hz",
+      "text": "Em sẽ bổ sung trạng thái đang xử lý và nút tải biên bản.",
+      "start": 62.54,
+      "end": 66.596
+    },
+    {
+      "index": 9,
+      "speaker": "Ops",
+      "voice": "en-US-BrianMultilingualNeural",
+      "pitch": "+0Hz",
+      "text": "Em đề xuất đo chi phí theo phút audio và đặt cảnh báo khi GPU quá tải.",
+      "start": 67.346,
+      "end": 72.746
+    },
+    {
+      "index": 10,
+      "speaker": "PM",
+      "voice": "vi-VN-HoaiMyNeural",
+      "pitch": "+0Hz",
+      "text": "Action item: Dev hoàn thiện API trong tuần này; QA chuẩn bị hai mươi file test trước thứ Tư; Design làm UI timeline; Ops đo GPU.",
+      "start": 73.096,
+      "end": 82.024
+    },
+    {
+      "index": 11,
+      "speaker": "Dev",
+      "voice": "vi-VN-NamMinhNeural",
+      "pitch": "+0Hz",
+      "text": "Một rủi ro là nhận nhầm ngôn ngữ; em sẽ mặc định tiếng Việt và cho chọn lại.",
+      "start": 82.774,
+      "end": 88.03
+    },
+    {
+      "index": 12,
+      "speaker": "PM",
+      "voice": "vi-VN-HoaiMyNeural",
+      "pitch": "+0Hz",
+      "text": "Ghi nhận. Hôm nay hết nội dung, cảm ơn mọi người.",
+      "start": 88.38,
+      "end": 93.228
+    }
+  ]
+}

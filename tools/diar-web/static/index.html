@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Meetily Diarization Test</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0f1417; --card:#171e23; --line:#2b353c; --muted:#93a0a8; --accent:#4f8cff; --text:#eef3f6; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, sans-serif; }
+    main { max-width: 1040px; margin: 0 auto; padding: 28px 18px 48px; }
+    h1 { font-size: 24px; margin: 0 0 4px; }
+    .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    button, select, input[type=text] { background:#222b31; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:9px 14px; font:inherit; cursor:pointer; }
+    input[type=file] { color: var(--muted); font-size: 12px; }
+    button.primary { background: var(--accent); border-color: var(--accent); color:#08111f; font-weight:650; }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    select { cursor:pointer; }
+    .status { color: var(--muted); font-size: 13px; }
+    .status.error { color: #ff8c8c; }
+    .meter { width: 160px; height: 8px; background: #0c1114; border-radius: 999px; overflow: hidden; }
+    .meter > div { height: 100%; width: 0%; background: var(--accent); transition: width .08s linear; }
+    #diag { font-family: ui-monospace, monospace; font-size: 11px; word-break: break-all; }
+    pre.summary { white-space: pre-wrap; background:#0c1114; border-radius:8px; padding:14px; margin:12px 0 0; font:14px/1.5 system-ui, sans-serif; min-height:80px; }
+    .badge { display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px; background:#23405f; color:#cfe2ff; margin-right:6px; }
+    .banner { background:#3a2f12; border:1px solid #6b551d; color:#ffe6a6; border-radius:8px; padding:10px 12px; font-size:13px; margin-bottom:16px; }
+    .timeline { position:relative; margin-top:10px; }
+    .lane { display:flex; align-items:center; gap:8px; margin-bottom:5px; }
+    .lane-label { width:84px; flex:none; font-size:12px; color:var(--muted); text-align:right; }
+    .lane-track { position:relative; flex:1; height:22px; background:#0c1114; border-radius:5px; overflow:hidden; }
+    .block { position:absolute; top:0; height:22px; border-radius:4px; opacity:.85; }
+    .axis { display:flex; justify-content:space-between; color:var(--muted); font-size:11px; margin-left:92px; margin-top:2px; }
+    .transcript { max-height: 42vh; overflow-y:auto; margin-top:6px; }
+    .utterance { display:flex; gap:10px; padding:6px 0; border-bottom:1px solid #20282e; }
+    .utterance:last-child { border-bottom:0; }
+    .time { color:var(--muted); font-size:12px; font-variant-numeric: tabular-nums; width:52px; flex:none; }
+    .who { flex:none; font-size:12px; }
+    .text { flex:1; }
+    .utterance.low-confidence { opacity:.82; }
+    .utterance.low-confidence .text { color:#d8b45a; }
+    .confidence-warn { display:block; font-size:10px; color:#d8b45a; margin-top:2px; }
+    .empty { color:var(--muted); font-size:13px; padding:8px 0; }
+    code { background:#0c1114; padding:1px 5px; border-radius:4px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Diarization + Whisper — Live Mic</h1>
+  <div class="sub">Nemotron-3-Diarization (NeMo-Speech.cpp, CUDA) · Whisper large-v3-turbo · audio chỉ chạy trên máy này</div>
+
+  <div id="cert-banner" class="banner" hidden>
+    Trang dùng chứng chỉ tự ký. Nếu browser chặn micro, hãy bấm “Advanced → Proceed” hoặc dùng
+    <code>tailscale serve</code> để có chứng chỉ hợp lệ.
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button id="start" class="primary">Start mic</button>
+      <button id="stop" disabled>Stop</button>
+      <button id="demo">Demo meeting (5 giọng)</button>
+      <select id="language" title="Whisper language">
+        <option value="auto">Language: auto</option>
+        <option value="vi" selected>Tiếng Việt</option>
+        <option value="en">English</option>
+        <option value="ja">日本語</option>
+        <option value="zh">中文</option>
+        <option value="ko">한국어</option>
+        <option value="fr">Français</option>
+        <option value="de">Deutsch</option>
+        <option value="es">Español</option>
+      </select>
+      <span id="timer" class="status">00:00</span>
+      <span id="status" class="status">Idle</span>
+      <span class="status">· Nếu nói tiếng Việt, giữ mục Tiếng Việt (auto dễ nhận nhầm)</span>
+    </div>
+    <div id="error" class="status error" style="margin-top:8px"></div>
+    <div class="status" style="margin-top:6px">Demo phát audio 5 giọng trên loa máy và đồng thời đưa vào pipeline (không dùng micro), sau đó gọi LLM tạo biên bản.</div>
+    <div class="row" style="margin-top:10px">
+      <div class="meter" title="Microphone level"><div id="meter-fill"></div></div>
+      <span id="diag" class="status"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <strong>Who spoke when</strong>
+      <span id="speaker-count" class="status">0 speakers</span>
+    </div>
+    <div id="timeline" class="timeline"></div>
+    <div id="axis" class="axis" hidden><span>00:00</span><span>00:00</span></div>
+  </div>
+
+  <div class="card">
+    <strong>Transcript</strong>
+    <div id="transcript" class="transcript"><div class="empty">Chưa có transcript.</div></div>
+  </div>
+
+  <div class="card" id="enroll-card">
+    <strong>Speaker enrollment</strong>
+    <div class="row" style="margin-top:10px">
+      <input id="enroll-name" type="text" placeholder="Tên người nói" style="min-width:180px">
+      <button id="enroll-record" class="primary">Ghi 6 giây</button>
+      <input id="enroll-file" type="file" accept="audio/*">
+      <button id="enroll-submit">Đăng ký từ file</button>
+      <button id="enroll-refresh">Refresh</button>
+    </div>
+    <div id="enroll-prompt" class="status" style="margin-top:8px">
+      Đọc câu mẫu (hoặc câu bất kỳ) trong 6 giây: “Hôm nay tôi tham gia cuộc họp về kế hoạch sản phẩm mới. Tôi phụ trách phần kỹ thuật và sẽ báo cáo tiến độ vào thứ Sáu.”
+    </div>
+    <div id="enroll-status" class="status" style="margin-top:4px"></div>
+    <div id="enroll-list" class="status" style="margin-top:6px"></div>
+  </div>
+
+  <div class="card" id="refined-card" hidden>
+    <div class="row" style="justify-content:space-between">
+      <strong>Bản refined (offline)</strong>
+      <span id="refined-meta" class="status"></span>
+    </div>
+    <div id="refined-transcript" class="transcript"><div class="empty">Chưa có bản refined.</div></div>
+  </div>
+
+  <div class="card" id="summary-card" hidden>
+    <div class="row" style="justify-content:space-between">
+      <strong>Biên bản AI</strong>
+      <span id="summary-meta" class="status"></span>
+    </div>
+    <pre id="summary-content" class="summary"></pre>
+    <div class="row" style="margin-top:10px">
+      <button id="copy-summary">Copy biên bản</button>
+    </div>
+  </div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

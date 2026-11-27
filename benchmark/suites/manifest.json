@@ -1,0 +1,120 @@
+{
+  "description": "Hard/complex benchmark suites for meeting-note pipeline",
+  "audio_root": "test/synthetic",
+  "suites": {
+    "S1_clean": {
+      "goal": "Clean Vietnamese core ASR + diarization",
+      "clips": [
+        {
+          "id": "vi_94",
+          "audio": "test/synthetic/diar-bench/clips/vi_94.wav",
+          "rttm": "test/synthetic/diar-bench/clips/vi_94.rttm",
+          "reference": "/tmp/vi_94_gt.txt",
+          "speakers": 5
+        },
+        {
+          "id": "vi_3spk_90",
+          "audio": "test/synthetic/diar-bench/clips/vi_3spk_90.wav",
+          "rttm": "test/synthetic/diar-bench/clips/vi_3spk_90.rttm",
+          "reference": "test/synthetic/diar-bench/gt_clean.txt",
+          "speakers": 3
+        }
+      ]
+    },
+    "S2_noisy_fast": {
+      "goal": "Background noise + rapid short turns",
+      "clips": [
+        {
+          "id": "vi_4spk_noisy_90",
+          "audio": "test/synthetic/diar-bench/clips/vi_4spk_noisy_90.wav",
+          "rttm": "test/synthetic/diar-bench/clips/vi_4spk_noisy_90.rttm",
+          "reference": "test/synthetic/diar-bench/gt_noisy.txt",
+          "speakers": 4,
+          "noise_snr_db": 12
+        },
+        {
+          "id": "vi_4spk_fast_70",
+          "audio": "test/synthetic/diar-bench/clips/vi_4spk_fast_70.wav",
+          "rttm": "test/synthetic/diar-bench/clips/vi_4spk_fast_70.rttm",
+          "reference": null,
+          "speakers": 4,
+          "rate": "+15%"
+        }
+      ]
+    },
+    "S3_stress10": {
+      "goal": "10 speakers above 8-slot cap, 3-way overlap, 8 dB noise, rapid turns, re-entry",
+      "clips": [
+        {
+          "id": "stress10",
+          "audio": "test/synthetic/diar-bench/clips/stress10.wav",
+          "rttm": "test/synthetic/diar-bench/clips/stress10.rttm",
+          "script": "test/synthetic/diar-bench/clips/stress10.json",
+          "speakers": 10,
+          "duration_s": 206.3
+        }
+      ]
+    },
+    "S4_ami": {
+      "goal": "English AMI meeting, long turns, cross-domain diarization",
+      "clips": [
+        {
+          "id": "ES2011a_300",
+          "audio": "test/synthetic/diar-bench/clips/ES2011a_300.wav",
+          "rttm": "test/synthetic/diar-bench/clips/ES2011a_300.rttm"
+        },
+        {
+          "id": "ES2011b_300",
+          "audio": "test/synthetic/diar-bench/clips/ES2011b_300.wav",
+          "rttm": "test/synthetic/diar-bench/clips/ES2011b_300.rttm"
+        }
+      ]
+    },
+    "S5_hallucination": {
+      "goal": "Silence/noise must produce no transcript",
+      "clips": [
+        {
+          "id": "silence",
+          "audio": "test/synthetic/extras/silence.wav"
+        },
+        {
+          "id": "noise",
+          "audio": "test/synthetic/extras/noise.wav"
+        }
+      ]
+    },
+    "S6_complex5": {
+      "goal": "5 speakers assembled across clean/noisy/overlap/fast sections, 193 s",
+      "clips": [
+        {
+          "id": "complex_stress",
+          "audio": "test/synthetic/diar-bench/complex/complex_stress.wav",
+          "rttm": "test/synthetic/diar-bench/complex/complex_stress.rttm",
+          "speakers": 5,
+          "duration_s": 192.8
+        }
+      ]
+    },
+    "S7_acoustic": {
+      "goal": "Reverb/far-field style degradation (simulated with echo + low-pass)",
+      "clips": [
+        {
+          "id": "stress10_reverb",
+          "audio": "test/synthetic/acoustic/stress10_reverb.wav",
+          "rttm": "test/synthetic/acoustic/stress10_reverb.rttm",
+          "script": "test/synthetic/acoustic/stress10_reverb.json",
+          "speakers": 10,
+          "duration_s": 206.3
+        },
+        {
+          "id": "vi_4spk_noisy_reverb",
+          "audio": "test/synthetic/acoustic/vi_4spk_noisy_reverb.wav",
+          "rttm": "test/synthetic/acoustic/vi_4spk_noisy_reverb.rttm",
+          "reference": "test/synthetic/diar-bench/gt_noisy.txt",
+          "speakers": 4,
+          "duration_s": 38.9
+        }
+      ]
+    }
+  }
+}

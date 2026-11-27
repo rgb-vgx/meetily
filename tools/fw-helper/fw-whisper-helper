@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ ! -f "$DIR/fw_helper_vad.py" ]; then
+  DIR="/mnt/data/work/test/meetily/tools/fw-helper"
+fi
+PY="${FW_PYTHON:-$HOME/.local/share/meetily-fw-venv/bin/python}"
+exec "$PY" "$DIR/fw_helper_vad.py" "$@"

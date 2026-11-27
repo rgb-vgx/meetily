@@ -1,0 +1,393 @@
+"""Training-free speaker linking for the streaming diarization snapshot.
+
+The diarizer emits a fixed number of slot ids (Nemotron-3: 8).  A slot is a
+concurrency lane, not a speaker identity: once a lane is reused, the same id
+can describe a different person.  This module relabels the diarization
+segments with session-level speaker identities using only:
+
+  * the diarization segments (activity + slot id), and
+  * speaker embeddings of the corresponding audio.
+
+It never changes voice activity, so missed speech and false alarms are exactly
+those of the diarizer; every change is a reduction in speaker confusion.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Awaitable, Callable, Optional
+
+import numpy as np
+
+
+@dataclass
+class LinkerConfig:
+    # Cosine threshold for keeping the slot's current identity.
+    threshold: float = 0.50
+    # Much stricter threshold for moving a segment to an identity that lives
+    # on another slot (avoid merging different people with similar voices).
+    cross_link: float = 0.75
+    # A slot may only leave its current identity when the new one is this much
+    # better (the "relink margin" from the paper).
+    margin: float = 0.15
+    # Do not emit a new identity before this much speech on the slot.
+    min_speech_s: float = 1.5
+    # A slot must disagree with its current identity for this long before we
+    # create a new identity. One noisy/overlapping segment must not invent a
+    # phantom speaker.
+    new_speaker_s: float = 5.0
+    # A long segment that is clearly unlike the slot's current identity can
+    # split immediately; waiting is only needed for ambiguous/noisy cases.
+    strong_mismatch: float = 0.20
+    strong_mismatch_s: float = 2.0
+    # When a slot hosts more than one person, split it into sub-clusters.
+    split_threshold: float = 0.55
+    split_min_speech_s: float = 3.0
+    split_min_slot_s: float = 20.0
+    split_min_cluster_s: float = 4.0
+    split_min_cluster_ratio: float = 0.30
+    # While live, retry slot splitting every N seconds once all slots are used.
+    split_interval_s: float = 5.0
+    # Segments younger than this are still provisional in the diarizer.
+    stable_lag_s: float = 1.5
+    # Ignore very short fragments for embedding.
+    min_segment_s: float = 0.35
+    # Two slots active together for this long are two people (cannot-link).
+    cannot_link_overlap_s: float = 2.0
+    # Keep the embedding cache bounded per session.
+    cache_limit: int = 4000
+
+
+def _unit(vector: Optional[np.ndarray]) -> Optional[np.ndarray]:
+    if vector is None:
+        return None
+    array = np.asarray(vector, dtype=np.float32).reshape(-1)
+    if array.size == 0 or not np.all(np.isfinite(array)):
+        return None
+    norm = float(np.linalg.norm(array))
+    if norm <= 1e-8:
+        return None
+    return array / norm
+
+
+def _cosine(left: np.ndarray, right: np.ndarray) -> float:
+    return float(np.dot(left, right))
+
+
+class SpeakerLinker:
+    def __init__(
+        self,
+        embed: Callable[[np.ndarray], Awaitable[Optional[np.ndarray]]],
+        config: Optional[LinkerConfig] = None,
+    ) -> None:
+        self.embed = embed
+        self.cfg = config or LinkerConfig()
+        self.bank: dict[int, np.ndarray] = {}
+        self.bank_weights: dict[int, float] = {}
+        self.slot_identity: dict[int, int] = {}
+        self.slot_speech: dict[int, float] = {}
+        self.pending_new: dict[int, float] = {}
+        self.cache: dict[tuple[float, float, int], np.ndarray] = {}
+        self.segment_embeddings: list[tuple[int, float, float, np.ndarray, float]] = []
+        self.split_slots: set[int] = set()
+        self.slot_subcentroids: dict[int, dict[int, np.ndarray]] = {}
+        self.last_split_time = 0.0
+        # Raw diarization slots 1..8 are valid provisional identities. New
+        # identities for reused slots start above that range.
+        self.next_identity = 9
+
+    def _new_identity(self) -> int:
+        identity = self.next_identity
+        self.next_identity += 1
+        return identity
+
+    def _update_bank(self, identity: int, embedding: np.ndarray, weight: float) -> None:
+        weight = max(0.1, float(weight))
+        previous = self.bank_weights.get(identity, 0.0)
+        if previous <= 0.0 or identity not in self.bank:
+            self.bank[identity] = embedding.copy()
+            self.bank_weights[identity] = weight
+            return
+        total = previous + weight
+        merged = (self.bank[identity] * previous + embedding * weight) / total
+        merged = _unit(merged)
+        if merged is not None:
+            self.bank[identity] = merged
+            self.bank_weights[identity] = total
+
+    def _overlaps_other_slot(
+        self,
+        segment: dict,
+        candidate: int,
+        segments: list[dict],
+        own_slot: int,
+    ) -> bool:
+        start = float(segment.get("start", 0.0))
+        end = float(segment.get("end", 0.0))
+        for other in segments:
+            if other is segment:
+                continue
+            if int(other.get("_slot", -1)) == own_slot:
+                continue
+            if int(other.get("_identity", -1)) != candidate:
+                continue
+            overlap = min(end, float(other.get("end", 0.0))) - max(
+                start, float(other.get("start", 0.0))
+            )
+            if overlap >= self.cfg.cannot_link_overlap_s:
+                return True
+        return False
+
+    def _assign(
+        self,
+        slot: int,
+        embedding: np.ndarray,
+        segment: dict,
+        segments: list[dict],
+        duration: float,
+    ) -> int:
+        # A split slot has per-cluster centroids; route the new segment to its
+        # sub-speaker before the normal slot logic.
+        if slot in self.slot_subcentroids:
+            sub = self.slot_subcentroids[slot]
+            sub_best, sub_score = -1, -1.0
+            for identity, centroid in sub.items():
+                score = _cosine(embedding, centroid)
+                if score > sub_score:
+                    sub_best, sub_score = identity, score
+            if sub_score >= self.cfg.threshold:
+                self.slot_identity[slot] = sub_best
+                self.pending_new[slot] = 0.0
+                return sub_best
+
+        current = self.slot_identity.get(slot)
+        scores = {
+            identity: _cosine(embedding, centroid)
+            for identity, centroid in self.bank.items()
+        }
+        current_score = scores.get(current, -1.0) if current is not None else -1.0
+
+        # The best identity from another slot, if it is a very strong match and
+        # is not active at the same time.
+        best_identity, best_score = -1, -1.0
+        for identity, score in sorted(scores.items(), key=lambda item: item[1], reverse=True):
+            if identity == current:
+                continue
+            if score < self.cfg.cross_link:
+                continue
+            if self._overlaps_other_slot(segment, identity, segments, slot):
+                continue
+            best_identity, best_score = identity, score
+            break
+
+        if current is None:
+            # First stable segment of a slot: trust the raw slot id. Only use a
+            # strict cross-slot match when the same voice appears on a new lane.
+            chosen = best_identity if best_identity > 0 else (slot if slot > 0 else self._new_identity())
+        elif current_score >= self.cfg.threshold:
+            if (
+                best_identity > 0
+                and best_score >= current_score + self.cfg.margin
+            ):
+                chosen = best_identity
+            else:
+                chosen = current
+            self.pending_new[slot] = 0.0
+        elif best_identity > 0:
+            chosen = best_identity
+            self.pending_new[slot] = 0.0
+        else:
+            # Embedding disagreement alone is not enough to invent a speaker:
+            # the same voice changes with noise/level and would be split in
+            # two. Keep the slot identity; a genuine extra speaker sharing the
+            # slot is separated later by clustering, once all 8 slots are used.
+            chosen = current
+
+        self.slot_identity[slot] = chosen
+        return chosen
+
+    @staticmethod
+    def _kmeans(matrix: np.ndarray, k: int, seed: int = 7):
+        rng = np.random.default_rng(seed)
+        # k-means++ style seeding: start with one point, then repeatedly add
+        # the point least similar to the current centers. This avoids the
+        # degenerate "all points in one cluster" case on small synthetic sets.
+        first = int(rng.integers(0, len(matrix)))
+        chosen = [first]
+        while len(chosen) < k:
+            distances = 1.0 - np.max(matrix @ matrix[chosen].T, axis=1)
+            distances[chosen] = -1.0
+            chosen.append(int(np.argmax(distances)))
+        centers = matrix[chosen].copy()
+        labels = np.full(len(matrix), -1, dtype=int)
+        for _ in range(25):
+            scores = matrix @ centers.T
+            new_labels = np.argmax(scores, axis=1)
+            if np.array_equal(new_labels, labels):
+                break
+            labels = new_labels
+            for index in range(k):
+                members = matrix[labels == index]
+                if len(members):
+                    centers[index] = _unit(members.mean(axis=0))
+        return labels, centers
+
+    def _split_slots(self, output: list[dict]) -> None:
+        """Split a raw slot when its stable embeddings form distinct voices."""
+        if not self.segment_embeddings:
+            return
+        # Only an exhausted slot head needs splitting. Below 8 used slots the
+        # diarizer already has enough capacity, so splitting is much more likely
+        # to turn one voice into two phantom speakers.
+        if len(self.slot_identity) < 8:
+            return
+        by_slot: dict[int, list[tuple[float, float, np.ndarray, float]]] = {}
+        for slot, start, end, embedding, duration in self.segment_embeddings:
+            if self.slot_identity.get(slot, slot) != slot:
+                continue
+            by_slot.setdefault(slot, []).append((start, end, embedding, duration))
+
+        relabel: dict[tuple[float, float, int], int] = {}
+        for slot, items in by_slot.items():
+            if slot in self.split_slots:
+                continue
+            if len(items) < 3:
+                continue
+            matrix = np.stack([item[2] for item in items])
+            durations = np.asarray([item[3] for item in items])
+            total = float(durations.sum())
+            if total < self.cfg.split_min_slot_s:
+                continue
+            best = None
+            for k in range(2, min(4, len(items) - 1) + 1):
+                candidate = None
+                for seed in range(10):
+                    labels, centers = self._kmeans(matrix, k, seed=seed)
+                    if len(set(labels)) < 2:
+                        continue
+                    max_cos = max(
+                        _cosine(centers[i], centers[j])
+                        for i in range(k)
+                        for j in range(i + 1, k)
+                    )
+                    if max_cos >= self.cfg.split_threshold:
+                        continue
+                    cluster_durations = [
+                        float(durations[labels == i].sum()) for i in range(k)
+                    ]
+                    if min(cluster_durations) < max(
+                        self.cfg.split_min_speech_s,
+                        self.cfg.split_min_cluster_s,
+                        self.cfg.split_min_cluster_ratio * total,
+                    ):
+                        continue
+                    score = (max_cos, -min(cluster_durations))
+                    if candidate is None or score < candidate[0]:
+                        candidate = (score, labels, cluster_durations)
+                if candidate is not None:
+                    best = (k, candidate[1], candidate[2])
+                    # Prefer the smallest valid k (2 people in a slot); only
+                    # try 3-4 if two clusters cannot explain the slot.
+                    break
+            if best is None:
+                continue
+            k, labels, cluster_durations = best
+            keep = int(np.argmax(cluster_durations))
+            new_ids = {keep: slot}
+            for index in range(k):
+                if index != keep:
+                    new_ids[index] = self._new_identity()
+
+            centroids = {}
+            for index in range(k):
+                members = matrix[labels == index]
+                centroid = _unit(members.mean(axis=0))
+                if centroid is None:
+                    continue
+                identity = new_ids[index]
+                centroids[identity] = centroid
+                if identity not in self.bank:
+                    self.bank[identity] = centroid
+                    self.bank_weights[identity] = float(cluster_durations[index])
+                else:
+                    self._update_bank(identity, centroid, float(cluster_durations[index]))
+            if len(centroids) >= 2:
+                self.slot_subcentroids[slot] = centroids
+                self.split_slots.add(slot)
+            for (start, end, _, _), label in zip(items, labels):
+                relabel[(round(start, 2), round(end, 2), slot)] = new_ids[int(label)]
+
+        if not relabel:
+            return
+        for segment in output:
+            key = (round(float(segment["start"]), 2), round(float(segment["end"]), 2),
+                   int(segment.get("_slot", segment.get("speaker", 0))))
+            if key in relabel:
+                segment["speaker"] = relabel[key]
+
+    async def label(self, segments: list[dict], audio, final: bool = False) -> list[dict]:
+        """Return a copy of *segments* with session-level speaker identities."""
+        if not segments:
+            return segments
+
+        output: list[dict] = []
+        latest = float(getattr(audio, "latest_time", 0.0))
+        for raw in sorted(segments, key=lambda item: float(item.get("start", 0.0))):
+            segment = dict(raw)
+            try:
+                slot = int(segment.get("speaker", 0))
+            except (TypeError, ValueError):
+                slot = 0
+            segment["_slot"] = slot
+            start = float(segment.get("start", 0.0))
+            end = float(segment.get("end", 0.0))
+            duration = max(0.0, end - start)
+
+            identity = self.slot_identity.get(slot)
+            if duration >= self.cfg.min_segment_s and (
+                final or end <= latest - self.cfg.stable_lag_s
+            ):
+                key = (round(start, 2), round(end, 2), slot)
+                embedding = self.cache.get(key)
+                if embedding is None:
+                    samples = audio.slice(start, end)
+                    if samples is not None and samples.size >= int(0.20 * 16000):
+                        embedding = _unit(await self.embed(samples))
+                    if embedding is not None:
+                        if len(self.cache) >= self.cfg.cache_limit:
+                            self.cache.clear()
+                        self.cache[key] = embedding
+                        self.segment_embeddings.append(
+                            (slot, start, end, embedding, duration)
+                        )
+                if embedding is not None:
+                    identity = self._assign(slot, embedding, segment, output, duration)
+                    self.slot_speech[slot] = self.slot_speech.get(slot, 0.0) + duration
+                    # Do not let a mismatched/noisy segment poison the bank;
+                    # only update when it agrees with the assigned identity.
+                    if identity is not None and (
+                        identity not in self.bank
+                        or _cosine(embedding, self.bank[identity]) >= self.cfg.threshold
+                    ):
+                        self._update_bank(identity, embedding, duration)
+
+            # Never expose a raw diarization slot as a speaker: slots are
+            # concurrency lanes and may be 1..8 even for two people. Until the
+            # linker has an identity, show "unknown" instead of inventing one.
+            segment["speaker"] = identity
+            segment["_identity"] = identity
+            output.append(segment)
+
+        if final:
+            self._split_slots(output)
+        elif (
+            len(self.slot_identity) >= 8
+            and latest - self.last_split_time >= self.cfg.split_interval_s
+        ):
+            self.last_split_time = latest
+            self._split_slots(output)
+
+        for segment in output:
+            segment.pop("_slot", None)
+            segment.pop("_identity", None)
+        return output

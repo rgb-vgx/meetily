@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WEB="$ROOT/tools/diar-web"
+NEMO_PREFIX="${NEMO_PREFIX:-$HOME/.local/share/nemo-speech}"
+
+DIAR_BIN="${DIAR_BIN:-$ROOT/tools/nemo-diar-helper/nemo-diar-helper}"
+if [ -z "${WHISPER_BIN:-}" ]; then
+  if [ -x "$ROOT/tools/fw-helper/fw-whisper-helper" ]; then
+    WHISPER_BIN="$ROOT/tools/fw-helper/fw-whisper-helper"
+  else
+    WHISPER_BIN="$ROOT/target/release/whisper-helper"
+  fi
+fi
+DIAR_MODEL="${DIAR_MODEL:-$HOME/.local/share/com.meetily.ai/models/diarization/Nemotron-3-Diarization.q8_0.gguf}"
+WHISPER_MODEL="${WHISPER_MODEL:-$HOME/.local/share/com.meetily.ai/models/ggml-large-v3-turbo.bin}"
+
+if [ ! -x "$DIAR_BIN" ]; then
+  echo "[run] building nemo-diar-helper"
+  make -C "$ROOT/tools/nemo-diar-helper" NEMO_PREFIX="$NEMO_PREFIX"
+fi
+
+if [ ! -x "$WHISPER_BIN" ]; then
+  echo "[run] building whisper-helper (CUDA, sm_86)"
+  CMAKE_CUDA_ARCHITECTURES="${CMAKE_CUDA_ARCHITECTURES:-86}" \
+    cargo build --manifest-path "$ROOT/Cargo.toml" -p whisper-helper --release --features cuda
+fi
+
+mkdir -p "$WEB/certs"
+if [ ! -f "$WEB/certs/cert.pem" ] || [ ! -f "$WEB/certs/key.pem" ]; then
+  echo "[run] generating self-signed certificate"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+    -keyout "$WEB/certs/key.pem" -out "$WEB/certs/cert.pem" \
+    -subj "/CN=meetily-diar" >/dev/null 2>&1
+fi
+
+if [ -z "${DIAR_WEB_TOKEN:-}" ]; then
+  if [ ! -f "$WEB/.token" ]; then
+    openssl rand -hex 8 > "$WEB/.token"
+  fi
+  DIAR_WEB_TOKEN="$(cat "$WEB/.token")"
+fi
+
+if [ -z "${DIAR_WEB_HOST:-}" ]; then
+  DIAR_WEB_HOST="$(tailscale ip -4 2>/dev/null | head -1 || true)"
+  DIAR_WEB_HOST="${DIAR_WEB_HOST:-0.0.0.0}"
+fi
+
+export DIAR_BIN WHISPER_BIN DIAR_MODEL WHISPER_MODEL
+export DIAR_WEB_TOKEN DIAR_WEB_HOST
+export DIAR_WEB_PORT="${DIAR_WEB_PORT:-8443}"
+export DIAR_TLS_CERT="$WEB/certs/cert.pem"
+export DIAR_TLS_KEY="$WEB/certs/key.pem"
+# The speaker linker needs pyannote.audio + torch. Point SPEAKER_PYTHON at a
+# persistent venv for deployment; the server falls back to raw diarization
+# slots when no embedding environment is available.
+export SPEAKER_LINKER="${SPEAKER_LINKER:-1}"
+# ResNet293-LM is optional and was worse on the real-voice A/B, so the
+# default stays WeSpeaker ResNet34. Enable it explicitly with:
+#   SPEAKER_MODEL=$HOME/.local/share/meetily-speaker-models/wespeaker-voxceleb-resnet293-LM.onnx \
+#   SPEAKER_BACKEND=onnx ./tools/diar-web/run.sh
+
+# A/B on the demo clips: large-v3 gives better punctuation/entity recall than
+# PhoWhisper-large; keep it switchable with FW_MODEL=... for noisy domains.
+export FW_MODEL="${FW_MODEL:-Systran/faster-whisper-large-v3}"
+# Applied only to the NeMo helper (it bundles an older libstdc++ that must not
+# leak into whisper-helper).
+export DIAR_LD_LIBRARY_PATH="$NEMO_PREFIX/lib"
+
+echo "[run] diar:    $DIAR_BIN"
+echo "[run] whisper: $WHISPER_BIN"
+echo "[run] asr:     $FW_MODEL"
+echo "[run] speaker: ${SPEAKER_PYTHON:-auto-detect} (linker=$SPEAKER_LINKER, backend=${SPEAKER_BACKEND:-auto}, model=${SPEAKER_MODEL:-default})"
+echo "[run] models:  $DIAR_MODEL"
+echo "[run]          $WHISPER_MODEL"
+
+exec python3 "$WEB/server.py"

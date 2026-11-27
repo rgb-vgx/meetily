@@ -1,0 +1,220 @@
+# Benchmark report — meeting-note pipeline
+
+## 1. Kết luận ngắn
+
+1. **Pipeline tốt nhất hiện tại vẫn là cascade**: Nemotron-3-Diarization + speaker linker ResNet34 + faster-whisper large-v3 + word-level merge + offline refine large-v3.
+2. **Không thay large-v3**: large-v3 thắng PhoWhisper và Nemotron-3.5-ASR-0.6B trên cả clean, noisy và stress 10 speaker.
+3. **Không thay Nemotron bằng DiariZen** trên bộ test này: DiariZen meeting-base kém hơn ở stress 10 speaker (6 identity, DER 39.6% so với Nemotron + linker 10 identity, DER 14.8%).
+4. **Giữ ResNet34-LM** cho speaker embedding/linker; ResNet293 chậm hơn ~4× và kém hơn trên bản ghi thật nhỏ (1-NN 85.7% vs 100%, EER 28.6% vs 7.1%).
+5. **Nút thắt tiếp theo không phải model mà là dữ liệu thật**: cần Vietnamese Meeting Gold Set, entity/action-item ground truth, far-field/accent/long-form; TTS hiện tại chỉ là stress test.
+
+## 2. Bộ test (7 suite)
+
+| Suite | Nội dung | Mục tiêu |
+|---|---|---|
+| S1 clean | vi_94 (5 speaker), vi_3spk_90 | baseline ASR + diarization |
+| S2 noisy/fast | vi_4spk_noisy_90 (12 dB), vi_4spk_fast_70 | noise, rapid turns |
+| S3 stress10 | 10 speaker, 206 s, 48 turn, 3-way overlap, 8 dB noise, silence gaps, re-entry | vượt cap 8 slot |
+| S4 AMI | ES2011a/b 300 s (English) | cross-domain diarization |
+| S5 silence/noise | 10 s silence, 10 s noise | hallucination |
+| S6 complex5 | 5 speaker, 193 s, ghép clean/noisy/overlap/fast | pipeline integration |
+| S7 acoustic | stress10 + vi_4spk_noisy qua echo/low-pass | reverb/far-field degradation |
+
+Chi tiết: `benchmark/suites/manifest.json`. Dữ liệu: `test/synthetic/`.
+
+## 3. Diarization
+
+DER theo pyannote.metrics, collar 0.25 s, overlap được tính.
+
+| Model | Weighted DER | Macro DER | Miss | False alarm | Confusion | Clips |
+|---|---:|---:|---:|---:|---:|---:|
+| Nemotron-3 q8_0 | **21.38%** | 21.46% | 11.24% | 2.50% | 7.64% | 9 (gồm reverb) |
+| DiariZen meeting-base | 22.57% | 23.45% | 4.69% | 1.97% | 15.91% | 8 |
+| DiariZen large-v2 | 24.97% | 26.56% | 19.37% | 0.47% | 5.12% | 6 |
+| Sortformer (archived) | 18.29% | **16.92%** | 12.10% | 2.56% | 3.62% | 6 |
+| MOSS (archived) | 23.20% | 15.39% | 10.97% | 9.55% | 2.68% | 6 |
+
+Lưu ý: Sortformer/MOSS không chạy lại được đầy đủ (thiếu weights/runner) và không có stress10/complex5; không so sánh trực tiếp với Nemotron trên 8 clip. Trên stress10, Nemotron raw có 8 identity/DER 22.9%; sau linker + slot splitting đạt 10 identity/DER 14.8%.
+
+Kết quả per-clip: `benchmark/results/diarization/der.json`.
+
+## 4. ASR
+
+WER chuẩn hoá (NFC, lowercase, bỏ punctuation), glossary áp dụng sau ASR.
+
+| Clip | Model | WER raw | WER + glossary | Term recall |
+|---|---|---:|---:|---:|
+| vi_94 | large-v3 | 18.3% | **15.5%** | 10/11 |
+| vi_94 | PhoWhisper-large | 25.4% | 20.2% | 8/11 |
+| vi_94 | Nemotron-3.5-0.6B | 32.5% | 32.5% | 4/11 |
+| vi_3spk_90 | large-v3 | **11.0%** | 11.0% | 3/5 |
+| vi_3spk_90 | PhoWhisper-large | 21.3% | 19.5% | 2/5 |
+| vi_3spk_90 | Nemotron-3.5-0.6B | 37.2% | 37.2% | 2/5 |
+| vi_4spk_noisy_90 | large-v3 | 29.0% | 29.0% | 0/2 |
+| vi_4spk_noisy_90 | PhoWhisper-large | 29.8% | **27.5%** | 1/2 |
+| vi_4spk_noisy_90 | Nemotron-3.5-0.6B | 33.6% | 33.6% | 0/2 |
+| stress10 | large-v3 | **18.1%** | 18.1% | 4/4 |
+| stress10 | PhoWhisper-large | 29.1% | 29.1% | 1/4 |
+| stress10 | Nemotron-3.5-0.6B | 55.7% | 55.7% | 1/4 |
+
+- RTF ASR (không tính load): large-v3 ~0.077–0.089; PhoWhisper ~0.079–0.098; Nemotron 3.5 ~0.085–0.316.
+- Silence/noise 10 s: large-v3 VAD trả 0 segment; PhoWhisper/Nemotron 3.5 chưa hoàn tất trong lần chạy này.
+- Reference stress10 lấy từ script lines, có overlap; WER chỉ dùng so sánh tương đối.
+- Reverb/far-field simulation (echo + low-pass): large-v3 18.1→22.2% (stress10), 29.0→39.7% (noisy); PhoWhisper 29.1→36.8%, 29.8→43.5%; Nemotron 3.5 55.7→50.6%, 33.6→47.3%. Ảnh hưởng acoustic rõ hơn noise đơn thuần.
+
+Chi tiết: `benchmark/results/asr/asr.json`.
+
+## 5. Pipeline stress 10 speaker
+
+| Metric | Kết quả |
+|---|---:|
+| Truth speakers | 10 |
+| Linked identities | **10** |
+| DER | 14.8% |
+| Frame accuracy | 88.1% |
+| Purity | 92.1% |
+| Word-level attribution | 96.3% |
+| Ambiguous entries / words | 25 entry / 233 word (trên 570) |
+| Unknown words | 0 |
+| Re-entry stability | 100% |
+| Hallucination trong silence | 0 segment / 0 word |
+
+Pipeline này dùng Nemotron-3 + linker ResNet34 + large-v3 + word-level merge. Word attribution đã được sửa để đánh dấu `speaker_ambiguous` khi một từ nằm trong vùng overlap của 2 speaker; từ chỉ chạm mép turn mà không đủ overlap sẽ để unknown thay vì gán bừa. Trên stress10 có 25 entry/233 từ ambiguous, 0 unknown; word attribution accuracy vẫn 96.3% vì metric chỉ tính các từ đã gán speaker.
+
+Kết quả: `benchmark/results/pipeline/stress10.json`.
+
+## 6. Speaker embedding thật
+
+300 s ghi âm thật, 2 speaker, 14 test segment:
+
+| Model | 1-NN | EER | Same-speaker cosine min/mean | Different max |
+|---|---:|---:|---:|---:|
+| ResNet34-LM | **100%** | **7.1%** | 0.232 / 0.444 | 0.310 |
+| ResNet293-LM | 85.7% | 28.6% | 0.089 / 0.417 | 0.444 |
+
+ResNet293 chậm hơn ~4× CPU (52 ms vs 13 ms/1 s audio). Kết luận tạm: giữ ResNet34; mẫu thật còn nhỏ, cần cross-session/cross-mic.
+
+## 7. Pipeline tốt nhất
+
+**Live**
+
+```
+Mic → AudioWorklet 16k → Silero VAD
+    → Nemotron-3-Diarization (8 slot)
+    → ResNet34 speaker linker + enrollment
+    → faster-whisper large-v3 + word timestamps + glossary
+    → word-level merge + confidence/low-confidence
+    → UI
+```
+
+**Offline**
+
+```
+WAV → large-v3 full-file + VAD/word timestamps
+    → merge với diarization cuối + linker
+    → refined transcript
+    → summary (OpenCode deepseek-v4.1-flash; phải chuyển nội bộ nếu là dữ liệu công ty)
+```
+
+Không dùng Nemotron Transcribe 30B trên máy 12 GB; không dùng Nemotron 3.5 ASR 0.6B làm ASR chính vì WER tiếng Việt kém.
+
+## 8. Roadmap tiếp theo (theo GPTAdvice, đã điều chỉnh)
+
+### P0 — 2 tuần
+- Xây **Vietnamese Meeting Gold Set** 4–6 giờ thật, 10–15 meeting, chia theo meeting/speaker.
+- Annotate speaker, entity (tên/số/ngày), decision/action item + evidence timestamp.
+- Thêm far-field/reverb, accent Bắc/Trung/Nam, meeting >60 phút, code-switching.
+
+### P1 — 2–3 tuần
+- Sửa word attribution: overlap score, cho phép `unknown/ambiguous`, không luôn ép speaker.
+- Calibrate speaker bank: multi-sample enrollment, false merge/split, re-entry recall; không cập nhật bank từ segment ngắn/nhiễu.
+- Benchmark Qwen3-ASR / MOSS-Transcribe-Diarize nếu có weights/endpoint; chỉ thay nếu thắng trên holdout thật.
+- Đo GPU contention/VRAM khi chạy Nemotron + large-v3 + embedding đồng thời.
+
+### P2 — sau khi có dữ liệu
+- Summary/action-item faithfulness, evidence coverage.
+- Entity precision/recall, negative/hallucination tests.
+- Chỉ fine-tune/LoRA khi có 10–30 giờ audio thật đã kiểm tra.
+
+## 8.1. Kết quả acoustic khó (reverb/far-field)
+
+- Diarization Nemotron trên 9 clip: **21.38% weighted DER** (tăng từ 19.02% khi thêm reverb).
+- ASR large-v3 vẫn tốt nhất dưới reverb, nhưng WER tăng đáng kể; PhoWhisper và Nemotron 3.5 kém hơn.
+- Đây là mô phỏng echo/low-pass, chưa phải thu âm far-field thật; cần test microphone thật.
+
+## 9. Hạn chế
+
+- Phần lớn audio là TTS; không đại diện accent/far-field/reverb thật.
+- Stress10 chỉ 206 s; chưa đủ kết luận meeting dài.
+- Một số model (Sortformer, MOSS, Qwen3-ASR) không có weights/runner đầy đủ trên máy.
+- Reference stress10 có overlap nên WER chỉ tương đối.
+- File ghi âm thật nhỏ (300 s, 2 speaker) nên kết quả embedding chưa tổng quát.
+
+## 10. P0/P1 bổ sung — kết quả mới
+
+### 10.1. Cross-session enrollment trên bản ghi thật
+
+Dùng voiceprint ResNet34 của `enrolled_A`/`enrolled_B`, chấm điểm trên 13 recording thật (tối đa 120 s mỗi file, không xuất transcript):
+
+- Với threshold 0.55 + margin 0.08: **4/13 recording** match được tên.
+- Hạ threshold xuống 0.45: thêm recording có score 0.447 (enrolled_A), ước tính **5/13**.
+- Các recording còn lại có score best 0.19–0.24 hoặc gần 0 — có thể không chứa người đã đăng ký, hoặc chất lượng mic/quá ngắn.
+- Kết luận: enrollment một mẫu chưa đủ ổn định cross-session; cần 2–3 mẫu/người, cùng điều kiện mic, và đo false merge/split. Chi tiết: `benchmark/results/pipeline/cross_session.json`.
+
+### 10.2. Long meeting 20 phút
+
+Ghép stress10 6 lần + 2 s silence (1.249,7 s, 288 turn tham chiếu):
+
+| Metric | Kết quả |
+|---|---:|
+| Truth speakers | 10 |
+| Linked identities | 9 |
+| DER | 26.3% |
+| Frame accuracy | 76.6% |
+| Purity | 84.8% |
+| Word attribution | 84.2% |
+| Re-entry stability | 70% |
+| Silence hallucination | 0 |
+
+So với stress10 206 s (DER 14.8%, purity 92.1%, attribution 96.3%, re-entry 100%), meeting dài bị **drift rõ**. Đây là lý do cần global speaker resolution/offline re-clustering, không chỉ dựa vào linker live.
+
+### 10.3. Entity/action-item benchmark
+
+Reference từ script stress10, ASR large-v3:
+
+| Nhóm | Recall |
+|---|---:|
+| Thuật ngữ | 14/18 = 77.8% |
+| Số liệu/ngày | 7/10 = 70.0% |
+| Action-item keyword | 6/10 = 60.0% |
+
+Miss các mục như Linux, voiceprint, compliance, chunk, “10 file”, “thứ Sáu”, “thứ Năm”, QA test nhiễu, đặt thiết bị trước thứ Năm, compliance lưu dữ liệu, demo thứ Sáu. Đây là bằng chứng WER tổng không phản ánh chất lượng biên bản; cần entity/action ground truth thật.
+
+### 10.4. GPU contention / VRAM
+
+Chạy đồng thời Nemotron diar + large-v3 ASR + ResNet34 embedding trên clip 20 s:
+
+- Peak VRAM: **4.804 GB / 12 GB**
+- Peak GPU utilization: **100%**
+- Vẫn còn headroom cho live; nhưng nếu thêm model lớn hoặc nhiều session cần đo lại.
+
+Chi tiết: `benchmark/results/pipeline/gpu_profile.json`.
+
+### 10.5. Trạng thái P2/P3
+
+- **P2 — MOSS**: cache weights hiện là file sparse/incomplete (1.8 GB logical, ~3.5 MB blocks), không load được; cần force-download vào cache mới.
+- **P2 — Qwen3-ASR**: chưa có runner/weights xác minh trong môi trường này; chưa benchmark.
+- **P2 — Nemotron-3.5-Transcribe-30B**: bỏ qua trên máy 12 GB; cần GPU 24 GB+ (tốt nhất 48–80 GB) và đúng variant.
+- **P3 — Fine-tune/LoRA**: chưa đủ 10–30 giờ audio thật đã kiểm tra; chưa nên làm.
+
+## 11. Khuyến nghị cập nhật
+
+1. **P0**: xây gold set thật + annotation entity/action; cross-session enrollment với 2–3 mẫu/người.
+2. **P1**: thêm global speaker resolution cho meeting dài; giữ live linker nhưng tái clustering/relabel offline.
+3. **P1**: đã đo GPU contention sơ bộ: peak 4.8 GB/12 GB, utilization 100%; cần đo thêm multi-session/P95 latency.
+4. **P2**: chỉ thử Qwen/MOSS sau khi có weights/endpoint và gold set; không đổi model chỉ vì benchmark TTS.
+5. **P3**: fine-tune chỉ sau khi có dữ liệu thật đủ lớn và lỗi lặp lại.
+
+## 12. Kết luận cập nhật
+
+Pipeline tốt nhất vẫn là cascade hiện tại cho **meeting ngắn/trung bình**. Với **meeting dài**, cần thêm global speaker resolution/offline diarization; với **enrollment**, cần nhiều mẫu và threshold thấp hơn (0.45) nhưng phải kiểm soát false accept. Chưa có bằng chứng để đổi large-v3, ResNet34 hay Nemotron.

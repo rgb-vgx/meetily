@@ -1,0 +1,58 @@
+[
+  {
+    "clip": "stress10_reverb",
+    "model": "large-v3",
+    "duration_s": 206.4,
+    "asr_s": 15.7,
+    "rtf": 0.076,
+    "wer_raw_pct": 22.2,
+    "wer_glossary_pct": 22.2,
+    "chars": 2856
+  },
+  {
+    "clip": "stress10_reverb",
+    "model": "PhoWhisper-large",
+    "duration_s": 206.4,
+    "asr_s": 14.8,
+    "rtf": 0.072,
+    "wer_raw_pct": 36.8,
+    "wer_glossary_pct": 36.8,
+    "chars": 2547
+  },
+  {
+    "clip": "stress10_reverb",
+    "model": "Nemotron-3.5-ASR-0.6B",
+    "duration_s": 206.4,
+    "wer_raw_pct": 50.6,
+    "wer_glossary_pct": 50.6,
+    "chars": 2051
+  },
+  {
+    "clip": "vi_4spk_noisy_reverb",
+    "model": "large-v3",
+    "duration_s": 38.9,
+    "asr_s": 3.5,
+    "rtf": 0.09,
+    "wer_raw_pct": 39.7,
+    "wer_glossary_pct": 39.7,
+    "chars": 578
+  },
+  {
+    "clip": "vi_4spk_noisy_reverb",
+    "model": "PhoWhisper-large",
+    "duration_s": 38.9,
+    "asr_s": 3.7,
+    "rtf": 0.095,
+    "wer_raw_pct": 43.5,
+    "wer_glossary_pct": 43.5,
+    "chars": 598
+  },
+  {
+    "clip": "vi_4spk_noisy_reverb",
+    "model": "Nemotron-3.5-ASR-0.6B",
+    "duration_s": 38.9,
+    "wer_raw_pct": 47.3,
+    "wer_glossary_pct": 47.3,
+    "chars": 576
+  }
+]

@@ -1,0 +1,48 @@
+{
+  "clip": "stress10",
+  "reference": "test/synthetic/diar-bench/clips/stress10.json",
+  "terms": [
+    ["all-hands", ["all hands", "all-hands"]],
+    ["meeting note", ["meeting note", "meeting notes", "demo meeting notes"]],
+    ["GPU", ["gpu"]],
+    ["VRAM", ["vram"]],
+    ["Windows", ["windows"]],
+    ["Linux", ["linux"]],
+    ["PulseAudio", ["pulseaudio", "pulse audio"]],
+    ["Nemotron", ["nemotron"]],
+    ["speaker", ["speaker"]],
+    ["transcript", ["transcript", "transcrit"]],
+    ["PDF", ["pdf"]],
+    ["voiceprint", ["voiceprint", "voice print"]],
+    ["compliance", ["compliance"]],
+    ["action item", ["action item", "action items"]],
+    ["retry", ["retry"]],
+    ["buffer", ["buffer"]],
+    ["chunk", ["chunk"]],
+    ["dashboard", ["dashboard"]]
+  ],
+  "numbers_dates": [
+    ["10 người", ["10 người", "mười người"]],
+    ["30 file", ["30 file", "ba mươi file"]],
+    ["12GB", ["12gb", "mười hai gigabyte"]],
+    ["80%", ["80%", "tám mươi phần trăm"]],
+    ["8 slot", ["8 slot", "tám slot"]],
+    ["10 file", ["10 file", "mười file"]],
+    ["30 ngày", ["30 ngày", "ba mươi ngày"]],
+    ["1 phút", ["1 phút", "một phút"]],
+    ["thứ Sáu", ["thứ sáu"]],
+    ["thứ Năm", ["thứ năm"]]
+  ],
+  "action_items": [
+    ["QA chạy lại bộ 10 file nhiễu", ["10 file nhiễu", "mười file nhiễu"]],
+    ["Test Windows + tai nghe", ["windows", "tai nghe"]],
+    ["Đặt thiết bị test trước thứ Năm", ["thứ năm"]],
+    ["Thêm biểu đồ số speaker", ["biểu đồ", "speaker"]],
+    ["Thêm linker cho slot reuse", ["linker"]],
+    ["Xuất biên bản PDF", ["pdf"]],
+    ["Voice enrollment tùy chọn", ["voice enrollment", "enrollment"]],
+    ["Compliance thời gian lưu", ["compliance"]],
+    ["Dọn file sau 30 ngày", ["30 ngày", "ba mươi ngày"]],
+    ["Demo thứ Sáu", ["demo thứ sáu", "thứ sáu"]]
+  ]
+}

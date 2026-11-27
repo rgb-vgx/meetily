@@ -1,0 +1,1188 @@
+#!/usr/bin/env python3
+"""Live mic diarization + Whisper transcript web test page.
+
+Serves a self-contained HTTPS page and a WebSocket that pipes 16 kHz float32
+PCM into two local helpers:
+
+  nemo-diar-helper  -> Nemotron-3-Diarization streaming segments (JSONL)
+  whisper-helper    -> utterances transcribed by whisper.cpp (JSONL)
+
+Audio never leaves this machine: the browser streams to this process over the
+tailnet, and this process only writes to the helpers' stdin.
+"""
+
+import asyncio
+import json
+import mimetypes
+import os
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.request
+from http import HTTPStatus
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+import websockets
+from websockets.exceptions import ConnectionClosed
+
+from audio_ring import AudioRing
+from embedding_client import EmbeddingClient
+from enrollment import EnrollmentStore
+from glossary import Glossary
+from speaker_linker import SpeakerLinker
+from wav_recorder import WavRecorder
+
+ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parents[1]
+STATIC = ROOT / "static"
+
+DIAR_BIN = os.environ.get(
+    "DIAR_BIN", str(REPO / "tools" / "nemo-diar-helper" / "nemo-diar-helper")
+)
+DIAR_MODEL = os.environ.get(
+    "DIAR_MODEL",
+    str(
+        Path.home()
+        / ".local/share/com.meetily.ai/models/diarization/Nemotron-3-Diarization.q8_0.gguf"
+    ),
+)
+WHISPER_BIN = os.environ.get("WHISPER_BIN", str(REPO / "target" / "release" / "whisper-helper"))
+WHISPER_MODEL = os.environ.get(
+    "WHISPER_MODEL",
+    str(Path.home() / ".local/share/com.meetily.ai/models/ggml-large-v3-turbo.bin"),
+)
+
+TOKEN = os.environ.get("DIAR_WEB_TOKEN", "")
+HOST = os.environ.get("DIAR_WEB_HOST", "127.0.0.1")
+PORT = int(os.environ.get("DIAR_WEB_PORT", "8443"))
+GPU = os.environ.get("DIAR_GPU", "0")
+DIAR_LD_LIBRARY_PATH = os.environ.get("DIAR_LD_LIBRARY_PATH", "")
+
+SPEAKER_LINKER = os.environ.get("SPEAKER_LINKER", "1").lower() not in ("0", "false", "no")
+
+
+def _default_speaker_python() -> str:
+    explicit = os.environ.get("SPEAKER_PYTHON")
+    if explicit:
+        return explicit
+    # The app image should provide a persistent venv; the /tmp fallback keeps
+    # the local demo working without changing the ASR environment.
+    for candidate in (
+        Path.home() / ".local/share/meetily-speaker-venv/bin/python",
+        Path("/tmp/pyannote-venv/bin/python"),
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable
+
+
+SPEAKER_PYTHON = _default_speaker_python()
+SPEAKER_HELPER = os.environ.get("SPEAKER_HELPER", str(ROOT / "embed_helper.py"))
+SPEAKER_MODEL = os.environ.get(
+    "SPEAKER_MODEL", "pyannote/wespeaker-voxceleb-resnet34-LM"
+)
+SPEAKER_DEVICE = os.environ.get("SPEAKER_DEVICE", "cpu")
+SPEAKER_BACKEND = os.environ.get("SPEAKER_BACKEND", "auto")
+SUMMARY_INCLUDE_LOW_CONF = os.environ.get("SUMMARY_INCLUDE_LOW_CONF", "0").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+WORD_MIN_OVERLAP = float(os.environ.get("WORD_MIN_OVERLAP", "0.30"))
+WORD_AMBIGUOUS_SECOND = float(os.environ.get("WORD_AMBIGUOUS_SECOND", "0.25"))
+
+GLOSSARY_FILE = os.environ.get("GLOSSARY_FILE", str(ROOT / "glossary.json"))
+GLOSSARY = Glossary.load(GLOSSARY_FILE)
+RECORD_AUDIO = os.environ.get("RECORD_AUDIO", "1").lower() not in ("0", "false", "no")
+RECORD_DIR = Path(os.environ.get("RECORD_DIR", str(ROOT / "recordings")))
+OFFLINE_REFINE = os.environ.get("OFFLINE_REFINE", "1").lower() not in (
+    "0",
+    "false",
+    "no",
+)
+OFFLINE_PYTHON = os.environ.get(
+    "OFFLINE_PYTHON",
+    str(Path.home() / ".local/share/meetily-fw-venv/bin/python"),
+)
+OFFLINE_SCRIPT = os.environ.get("OFFLINE_SCRIPT", str(ROOT / "offline_refine.py"))
+OFFLINE_MODEL = os.environ.get("OFFLINE_MODEL", "Systran/faster-whisper-large-v3")
+OFFLINE_DEVICE = os.environ.get("OFFLINE_DEVICE", "cuda")
+OFFLINE_COMPUTE = os.environ.get("OFFLINE_COMPUTE", "float16")
+OFFLINE_TIMEOUT = int(os.environ.get("OFFLINE_TIMEOUT", "600"))
+ENROLLMENTS_FILE = os.environ.get(
+    "ENROLLMENTS_FILE", str(ROOT / "enrollments.json")
+)
+ENROLL_THRESHOLD = float(os.environ.get("ENROLL_THRESHOLD", "0.45"))
+ENROLL_MARGIN = float(os.environ.get("ENROLL_MARGIN", "0.08"))
+ENROLLMENTS = EnrollmentStore(ENROLLMENTS_FILE)
+AUTO_SUMMARY_AFTER_STOP = os.environ.get("AUTO_SUMMARY_AFTER_STOP", "1").lower() not in (
+    "0",
+    "false",
+    "no",
+)
+
+OPENCODE_BASE_URL = os.environ.get("OPENCODE_BASE_URL", "https://opencode.ai/inference/openai/v1")
+OPENCODE_API_KEY = os.environ.get("OPENCODE_API_KEY", "")
+OPENCODE_MODEL = os.environ.get("OPENCODE_MODEL", "deepseek-v4.1-flash")
+OPENCODE_REASONING_EFFORT = os.environ.get("OPENCODE_REASONING_EFFORT", "none")
+SUMMARY_MAX_TOKENS = int(os.environ.get("SUMMARY_MAX_TOKENS", "2000"))
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.5:9b")
+SUMMARY_PROVIDER = os.environ.get(
+    "SUMMARY_PROVIDER", "opencode" if OPENCODE_API_KEY else "ollama"
+)
+SUMMARY_SYSTEM_PROMPT = (
+    "Bạn là thư ký cuộc họp chuyên nghiệp. Từ transcript có timestamp và nhãn người nói, "
+    "hãy tạo biên bản bằng tiếng Việt gồm: 1) Tóm tắt 3-5 câu; 2) Quyết định đã chốt; "
+    "3) Action items (người phụ trách, việc, thời hạn nếu có); 4) Rủi ro/điểm cần theo dõi. "
+    "Chỉ dùng thông tin trong transcript; nếu thiếu thì ghi 'chưa rõ'. Không bịa."
+)
+TLS_CERT = os.environ.get("DIAR_TLS_CERT", "")
+TLS_KEY = os.environ.get("DIAR_TLS_KEY", "")
+
+
+def static_response(rel_path: str):
+    rel_path = rel_path.lstrip("/") or "index.html"
+    path = (STATIC / rel_path).resolve()
+    try:
+        path.relative_to(STATIC.resolve())
+    except ValueError:
+        return (HTTPStatus.NOT_FOUND, [("Content-Type", "text/plain")], b"not found")
+
+    if not path.is_file():
+        return (HTTPStatus.NOT_FOUND, [("Content-Type", "text/plain")], b"not found")
+
+    body = path.read_bytes()
+    content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    if path.suffix == ".js":
+        content_type = "text/javascript"
+    headers = [
+        ("Content-Type", content_type),
+        ("Content-Length", str(len(body))),
+        ("Cache-Control", "no-store"),
+    ]
+    return (HTTPStatus.OK, headers, body)
+
+
+async def process_request(path, request_headers):
+    parsed = urlparse(path)
+    if parsed.path in ("/ws", "/enroll"):
+        if TOKEN and parse_qs(parsed.query).get("token", [""])[0] != TOKEN:
+            return (HTTPStatus.FORBIDDEN, [("Content-Type", "text/plain")], b"invalid token")
+        return None
+    return static_response(parsed.path)
+
+
+def _transcript_text(entries) -> str:
+    usable = list(entries)
+    if not SUMMARY_INCLUDE_LOW_CONF:
+        confident = [entry for entry in usable if not entry.get("low_confidence")]
+        if confident:
+            usable = confident
+    lines = []
+    for entry in usable:
+        start = float(entry.get("start", 0.0))
+        minutes = int(start // 60)
+        seconds = int(start % 60)
+        speaker = entry.get("speaker")
+        name = entry.get("speaker_name")
+        label = name or (f"Speaker {speaker}" if speaker else "Speaker ?")
+        if entry.get("low_confidence"):
+            label += " [low-confidence]"
+        lines.append(f"[{minutes:02d}:{seconds:02d}] {label}: {entry.get('text', '')}")
+    text = "\n".join(lines)
+    if len(text) > 24000:
+        text = text[-24000:]
+    return text
+
+
+def _call_llm(transcript: str) -> str:
+    messages = [
+        {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
+        {"role": "user", "content": transcript},
+    ]
+
+    if SUMMARY_PROVIDER == "ollama":
+        url = OLLAMA_URL.rstrip("/") + "/api/chat"
+        body = {"model": OLLAMA_MODEL, "stream": False, "messages": messages}
+        headers = {"Content-Type": "application/json"}
+    else:
+        if not OPENCODE_API_KEY:
+            raise RuntimeError("OPENCODE_API_KEY chưa cấu hình")
+        url = OPENCODE_BASE_URL.rstrip("/") + "/chat/completions"
+        body = {
+            "model": OPENCODE_MODEL,
+            "temperature": 0.2,
+            "max_tokens": SUMMARY_MAX_TOKENS,
+            # deepseek-v4.1-flash is a reasoning model; without this it spends the
+            # whole budget on reasoning_content and returns empty content.
+            "reasoning_effort": OPENCODE_REASONING_EFFORT,
+            "messages": messages,
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            # Cloudflare in front of the endpoint rejects Python's default UA (error 1010).
+            "User-Agent": "curl/8.5.0",
+            "Authorization": f"Bearer {OPENCODE_API_KEY}",
+            "x-opencode-session": "meeting-note-demo",
+        }
+
+    request = urllib.request.Request(
+        url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")[:400]
+        raise RuntimeError(f"LLM HTTP {error.code}: {detail}") from error
+    except Exception as error:  # noqa: BLE001 - surface the provider failure
+        raise RuntimeError(f"LLM request failed: {error}") from error
+
+    if SUMMARY_PROVIDER == "ollama":
+        return str(payload.get("message", {}).get("content", "")).strip()
+
+    choices = payload.get("choices") or []
+    if not choices:
+        raise RuntimeError("LLM trả về rỗng")
+    return str(choices[0].get("message", {}).get("content", "")).strip()
+
+
+async def summarize_transcript(entries) -> str:
+    if not entries:
+        raise RuntimeError("Chưa có transcript để tóm tắt")
+    transcript = _transcript_text(entries)
+    return await asyncio.to_thread(_call_llm, transcript)
+
+
+def _gap_seconds(segment: dict, start: float, end: float) -> float:
+    if float(segment["end"]) < start:
+        return start - float(segment["end"])
+    if float(segment["start"]) > end:
+        return float(segment["start"]) - end
+    return 0.0
+
+
+def _speaker_span(start: float, end: float, diar: list[dict]):
+    """Return (speaker, ambiguous, best_overlap_ratio) for one word.
+
+    A word that only touches the edge of a diarization turn is not forced into
+    that speaker; it stays unknown instead. A word genuinely covered by two
+    speakers is marked ambiguous rather than silently assigned to one.
+    """
+    duration = max(0.01, float(end) - float(start))
+    overlaps = []
+    for segment in diar:
+        overlap = min(end, float(segment["end"])) - max(start, float(segment["start"]))
+        if overlap > 0:
+            overlaps.append((overlap, segment.get("speaker")))
+    overlaps.sort(key=lambda item: item[0], reverse=True)
+
+    if overlaps and overlaps[0][0] / duration >= WORD_MIN_OVERLAP:
+        best_overlap, speaker = overlaps[0]
+        second_overlap, second_speaker = overlaps[1] if len(overlaps) > 1 else (0.0, None)
+        ambiguous = (
+            second_overlap / duration >= WORD_AMBIGUOUS_SECOND
+            and second_speaker != speaker
+        )
+        return speaker, ambiguous, best_overlap / duration
+
+    # Diarization finalizes a little later than ASR. Borrow the nearest speaker
+    # within one second, but mark it ambiguous because there is no overlap.
+    if diar:
+        nearest = min(diar, key=lambda segment: _gap_seconds(segment, start, end))
+        if _gap_seconds(nearest, start, end) <= 1.0:
+            return nearest.get("speaker"), True, 0.0
+    return None, True, 0.0
+
+
+def _speaker_for_span(start: float, end: float, diar: list[dict]):
+    return _speaker_span(start, end, diar)[0]
+
+
+def _join_words(words: list[dict]) -> str:
+    raw = [str(word.get("word", "")) for word in words]
+    if any(text[:1].isspace() for text in raw):
+        return "".join(raw).strip()
+    return " ".join(text.strip() for text in raw).strip()
+
+
+def _merge_words(item: dict, diar: list[dict]) -> list[dict]:
+    """Split one ASR segment into speaker turns using word timestamps."""
+    raw_words = item.get("words") or []
+    if not raw_words:
+        return []
+
+    def word_start(word):
+        try:
+            return float(word.get("start", item["start"]))
+        except (TypeError, ValueError):
+            return float(item["start"])
+
+    words = sorted(raw_words, key=lambda word: word_start(word))
+    groups: list[dict] = []
+    for raw_word in words:
+        try:
+            start = float(raw_word.get("start", item["start"]))
+            end = float(raw_word.get("end", start))
+        except (TypeError, ValueError):
+            continue
+        if end <= start:
+            end = start + 0.01
+        text = str(raw_word.get("word", "")).strip()
+        if not text:
+            continue
+        speaker, ambiguous, _ = _speaker_span(start, end, diar)
+        if speaker is None and groups:
+            # Keep a sentence together when a word falls just outside the
+            # diarization coverage (common at utterance edges).
+            if start - groups[-1]["end"] <= 0.6:
+                speaker = groups[-1]["speaker"]
+                ambiguous = True
+        if groups and groups[-1]["speaker"] == speaker:
+            groups[-1]["ambiguous"] = groups[-1].get("ambiguous", False) or ambiguous
+            groups[-1]["words"].append(
+                {"word": raw_word.get("word", ""), "start": start, "end": end,
+                 "probability": raw_word.get("probability")}
+            )
+            groups[-1]["end"] = max(groups[-1]["end"], end)
+        else:
+            groups.append(
+                {
+                    "speaker": speaker,
+                    "ambiguous": ambiguous,
+                    "start": start,
+                    "end": end,
+                    "words": [
+                        {"word": raw_word.get("word", ""), "start": start, "end": end,
+                         "probability": raw_word.get("probability")}
+                    ],
+                }
+            )
+
+    merged: list[dict] = []
+    for index, group in enumerate(groups):
+        text = _join_words(group["words"])
+        if not text:
+            continue
+        entry = dict(item)
+        entry["id"] = item.get("id") if len(groups) == 1 else f"{item.get('id')}.{index + 1}"
+        entry["start"] = group["start"]
+        entry["end"] = max(group["end"], group["start"] + 0.05)
+        entry["text"] = text
+        entry["speaker"] = group["speaker"]
+        entry["speaker_ambiguous"] = bool(group.get("ambiguous"))
+        entry["words"] = group["words"]
+        probabilities = [
+            float(word["probability"])
+            for word in group["words"]
+            if word.get("probability") is not None
+        ]
+        if probabilities:
+            entry["word_confidence"] = sum(probabilities) / len(probabilities)
+        merged.append(entry)
+    return merged
+
+
+def merge_speakers(state: dict) -> dict:
+    names = {
+        segment.get("speaker"): segment.get("speaker_name")
+        for segment in state.get("diar", [])
+        if segment.get("speaker") is not None
+    }
+    merged = []
+    for item in sorted(state["asr"], key=lambda entry: entry["start"]):
+        parts = _merge_words(item, state["diar"])
+        if parts:
+            for part in parts:
+                part["speaker_name"] = names.get(part["speaker"])
+            merged.extend(parts)
+            continue
+
+        # Fallback for helpers that do not emit word timestamps.
+        entry = dict(item)
+        entry["speaker"] = _speaker_for_span(
+            float(item["start"]), float(item["end"]), state["diar"]
+        )
+        entry["speaker_name"] = names.get(entry["speaker"])
+        merged.append(entry)
+
+    merged.sort(key=lambda entry: (float(entry["start"]), float(entry["end"])))
+
+    # Overlapping VAD utterances can produce adjacent pieces with the same
+    # speaker. Join them so the UI shows one turn instead of fragments.
+    combined: list[dict] = []
+    for entry in merged:
+        if combined:
+            previous = combined[-1]
+            if (
+                previous.get("speaker") == entry.get("speaker")
+                and bool(previous.get("low_confidence")) == bool(entry.get("low_confidence"))
+                and float(entry["start"]) <= float(previous["end"]) + 0.05
+            ):
+                previous["end"] = max(float(previous["end"]), float(entry["end"]))
+                previous["text"] = f"{previous['text']} {entry['text']}".strip()
+                previous["low_confidence"] = bool(
+                    previous.get("low_confidence") or entry.get("low_confidence")
+                )
+                previous["speaker_ambiguous"] = bool(
+                    previous.get("speaker_ambiguous") or entry.get("speaker_ambiguous")
+                )
+                previous["words"] = list(previous.get("words") or []) + list(
+                    entry.get("words") or []
+                )
+                continue
+        combined.append(entry)
+
+    for entry in combined:
+        entry["text"] = GLOSSARY.apply(entry.get("text", ""))
+
+    return {"type": "snapshot", "diar": state["diar"], "asr": combined}
+
+
+async def pump_audio(proc, queue):
+    while True:
+        data = await queue.get()
+        if data is None:
+            return
+        if proc.stdin is None or proc.stdin.is_closing():
+            return
+        try:
+            proc.stdin.write(data)
+            await proc.stdin.drain()
+        except Exception:
+            return
+
+
+async def read_helper(proc, component, state, on_change, ws, ready, linker=None, audio=None):
+    try:
+        async for raw in proc.stdout:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+            message_type = message.get("type")
+            if message_type == "diar":
+                segments = message.get("segments")
+                if isinstance(segments, list):
+                    if linker is not None and audio is not None and segments:
+                        try:
+                            segments = await linker.label(
+                                segments, audio, final=bool(message.get("final"))
+                            )
+                        except Exception as error:  # noqa: BLE001 - keep streaming
+                            print(f"[linker] relabel failed: {error}", flush=True)
+                        identities = sorted(
+                            {
+                                segment.get("speaker")
+                                for segment in segments
+                                if segment.get("speaker") is not None
+                            }
+                        )
+                        if identities != state.get("_linker_ids"):
+                            state["_linker_ids"] = identities
+                            print(
+                                f"[linker] identities={identities} segments={len(segments)}",
+                                flush=True,
+                            )
+                        name_cache = state.setdefault("_name_cache", {})
+                        name_log = state.setdefault("_name_log", {})
+                        for segment in segments:
+                            identity = segment.get("speaker")
+                            if identity is None:
+                                continue
+                            cached = name_cache.get(identity)
+                            # Retry while unnamed: the identity centroid is noisy
+                            # at the first snapshots and improves later.
+                            if cached is None or cached[0] is None:
+                                centroid = linker.bank.get(identity)
+                                if centroid is not None:
+                                    matched = ENROLLMENTS.match(
+                                        centroid, ENROLL_THRESHOLD, ENROLL_MARGIN
+                                    )
+                                    if matched[0] is not None or cached is None:
+                                        cached = matched
+                                    name_cache[identity] = cached
+                                    if cached[0] is not None and name_log.get(identity) != cached[0]:
+                                        name_log[identity] = cached[0]
+                                        print(
+                                            f"[enroll] identity={identity} "
+                                            f"name={cached[0]} score={cached[1]:.3f}",
+                                            flush=True,
+                                        )
+                            segment["speaker_name"] = cached[0] if cached else None
+                    previous = len(state["diar"])
+                    state["diar"] = segments
+                    if len(segments) != previous:
+                        last = f" last={segments[-1]['start']:.1f}-{segments[-1]['end']:.1f}" if segments else ""
+                        print(f"[diar] {len(segments)} segments{last}", flush=True)
+                    on_change()
+            elif message_type == "asr":
+                state["asr"].append(
+                    {
+                        "id": message.get("id"),
+                        "start": float(message.get("start", 0.0)),
+                        "end": float(message.get("end", 0.0)),
+                        "text": message.get("text", ""),
+                        "words": message.get("words") or [],
+                        "avg_logprob": message.get("avg_logprob"),
+                        "no_speech_prob": message.get("no_speech_prob"),
+                        "compression_ratio": message.get("compression_ratio"),
+                        "word_confidence": message.get("word_confidence"),
+                        "low_confidence": bool(message.get("low_confidence")),
+                    }
+                )
+                print(
+                    f"[whisper] {message.get('start', 0):.1f}-{message.get('end', 0):.1f} "
+                    f"{str(message.get('text', ''))[:70]}",
+                    flush=True,
+                )
+                on_change()
+            elif message_type == "ready":
+                ready.add(component)
+                await send(ws, {"type": "status", "stage": "ready", "component": component})
+            elif message_type == "error":
+                await send(ws, {"type": "error", "component": component, "message": message.get("message", "")})
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:  # noqa: BLE001 - surface helper failures to the browser
+        await send(ws, {"type": "error", "component": component, "message": str(error)})
+    finally:
+        print(f"[session] {component} helper stopped rc={proc.returncode}", flush=True)
+
+
+async def drain_stderr(proc, name):
+    try:
+        async for raw in proc.stderr:
+            text = raw.decode("utf-8", "replace").rstrip()
+            if text:
+                print(f"[{name}] {text}", flush=True)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        pass
+
+
+async def send(ws, payload):
+    try:
+        await ws.send(json.dumps(payload, ensure_ascii=False))
+    except Exception:
+        pass
+
+
+async def snapshot_loop(ws, state, dirty, stopped):
+    while not stopped.is_set():
+        try:
+            await asyncio.wait_for(dirty.wait(), timeout=0.2)
+        except asyncio.TimeoutError:
+            continue
+        dirty.clear()
+        await send(ws, merge_speakers(state))
+
+
+async def terminate_helper(proc):
+    if proc.stdin:
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=5)
+    except asyncio.TimeoutError:
+        proc.terminate()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=3)
+        except asyncio.TimeoutError:
+            proc.kill()
+
+
+async def refine_session(ws, state, audio_path, language):
+    """Run a slower offline ASR pass on the recorded audio."""
+    if not OFFLINE_REFINE or audio_path is None or not Path(audio_path).is_file():
+        return
+    if not Path(OFFLINE_PYTHON).is_file() or not Path(OFFLINE_SCRIPT).is_file():
+        await send(
+            ws,
+            {
+                "type": "status",
+                "stage": "warning",
+                "component": "offline",
+                "message": f"offline refine unavailable ({OFFLINE_PYTHON})",
+            },
+        )
+        return
+
+    await send(
+        ws,
+        {
+            "type": "status",
+            "stage": "refining",
+            "component": "offline",
+            "model": OFFLINE_MODEL,
+        },
+    )
+    proc = await asyncio.create_subprocess_exec(
+        OFFLINE_PYTHON,
+        OFFLINE_SCRIPT,
+        "--audio",
+        str(audio_path),
+        "--language",
+        language,
+        "--model",
+        OFFLINE_MODEL,
+        "--device",
+        OFFLINE_DEVICE,
+        "--compute",
+        OFFLINE_COMPUTE,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    entries = []
+    done = None
+    error = None
+
+    async def consume():
+        nonlocal done, error
+        assert proc.stdout is not None
+        async for raw in proc.stdout:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            message_type = message.get("type")
+            if message_type == "asr":
+                entries.append(
+                    {
+                        "id": message.get("id"),
+                        "start": float(message.get("start", 0.0)),
+                        "end": float(message.get("end", 0.0)),
+                        "text": message.get("text", ""),
+                        "words": message.get("words") or [],
+                        "avg_logprob": message.get("avg_logprob"),
+                        "no_speech_prob": message.get("no_speech_prob"),
+                        "compression_ratio": message.get("compression_ratio"),
+                        "word_confidence": message.get("word_confidence"),
+                        "low_confidence": bool(message.get("low_confidence")),
+                    }
+                )
+            elif message_type == "done":
+                done = message
+            elif message_type == "error":
+                error = message.get("message", "offline refine failed")
+        await proc.wait()
+
+    stderr_task = asyncio.create_task(drain_stderr(proc, "offline"))
+    try:
+        await asyncio.wait_for(consume(), timeout=OFFLINE_TIMEOUT)
+    except asyncio.TimeoutError:
+        error = f"offline refine timeout ({OFFLINE_TIMEOUT}s)"
+        proc.terminate()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=5)
+        except asyncio.TimeoutError:
+            proc.kill()
+    finally:
+        stderr_task.cancel()
+
+    if error or not entries:
+        await send(
+            ws,
+            {
+                "type": "status",
+                "stage": "warning",
+                "component": "offline",
+                "message": error or "offline refine returned no transcript",
+            },
+        )
+        return
+
+    refined = merge_speakers({"diar": state["diar"], "asr": entries})["asr"]
+    state["refined"] = refined
+    await send(
+        ws,
+        {
+            "type": "refined",
+            "asr": refined,
+            "backend": f"faster-whisper:{OFFLINE_MODEL}",
+            "elapsed_s": (done or {}).get("elapsed_s"),
+        },
+    )
+
+    if AUTO_SUMMARY_AFTER_STOP:
+        await send(ws, {"type": "status", "stage": "summarizing"})
+        try:
+            summary = await summarize_transcript(refined)
+            await send(
+                ws,
+                {
+                    "type": "summary",
+                    "content": summary,
+                    "provider": SUMMARY_PROVIDER,
+                    "model": OPENCODE_MODEL
+                    if SUMMARY_PROVIDER != "ollama"
+                    else OLLAMA_MODEL,
+                },
+            )
+        except Exception as error:  # noqa: BLE001 - refinement still succeeded
+            await send(
+                ws,
+                {
+                    "type": "status",
+                    "stage": "warning",
+                    "component": "summary",
+                    "message": str(error),
+                },
+            )
+
+
+async def enroll_handler(ws):
+    """Enroll a speaker from raw 16 kHz float32 frames sent over WebSocket."""
+    store = EnrollmentStore(ENROLLMENTS_FILE)
+    await send(
+        ws,
+        {
+            "type": "enrollments",
+            "names": store.names(),
+            "model": SPEAKER_MODEL,
+            "threshold": ENROLL_THRESHOLD,
+        },
+    )
+    client = None
+
+    async def ensure_client():
+        nonlocal client
+        if client is None:
+            client = EmbeddingClient(
+                SPEAKER_PYTHON,
+                SPEAKER_HELPER,
+                SPEAKER_MODEL,
+                SPEAKER_DEVICE,
+                SPEAKER_BACKEND,
+            )
+            if not await client.start():
+                client = None
+                await send(
+                    ws,
+                    {
+                        "type": "error",
+                        "component": "enrollment",
+                        "message": "embedding helper unavailable",
+                    },
+                )
+        return client
+
+    buffer = np.zeros(0, dtype=np.float32)
+    name = ""
+    try:
+        async for message in ws:
+            if isinstance(message, (bytes, bytearray, memoryview)):
+                frames = np.frombuffer(bytes(message), dtype="<f4").astype(np.float32)
+                frames = np.nan_to_num(frames, nan=0.0, posinf=0.0, neginf=0.0)
+                buffer = np.concatenate([buffer, frames])[-30 * 16000 :]
+                continue
+            try:
+                control = json.loads(message)
+            except json.JSONDecodeError:
+                continue
+            kind = control.get("type")
+            if kind == "start":
+                name = str(control.get("name") or "").strip()
+                buffer = np.zeros(0, dtype=np.float32)
+                await send(ws, {"type": "status", "stage": "recording", "name": name})
+            elif kind == "list":
+                await send(ws, {"type": "enrollments", "names": store.names()})
+            elif kind == "delete":
+                target = str(control.get("name") or "").strip()
+                if target in store.speakers:
+                    del store.speakers[target]
+                    store.save()
+                    ENROLLMENTS.reload()
+                await send(ws, {"type": "enrollments", "names": store.names()})
+            elif kind == "stop":
+                if not name:
+                    await send(ws, {"type": "error", "component": "enrollment",
+                                    "message": "missing name"})
+                    continue
+                if buffer.size < 16000:
+                    await send(ws, {"type": "error", "component": "enrollment",
+                                    "message": "need at least 1 second of audio"})
+                    continue
+                active_client = await ensure_client()
+                if active_client is None:
+                    continue
+                embedding = await active_client.embed(buffer)
+                if embedding is None:
+                    await send(ws, {"type": "error", "component": "enrollment",
+                                    "message": "embedding failed"})
+                    continue
+                if not store.add(name, embedding):
+                    await send(ws, {"type": "error", "component": "enrollment",
+                                    "message": "invalid enrollment"})
+                    continue
+                ENROLLMENTS.reload()
+                matched_name, score = store.match(embedding, ENROLL_THRESHOLD, ENROLL_MARGIN)
+                await send(
+                    ws,
+                    {
+                        "type": "enrolled",
+                        "name": name,
+                        "matched_name": matched_name,
+                        "score": round(float(score), 3),
+                        "seconds": round(buffer.size / 16000, 1),
+                        "names": store.names(),
+                    },
+                )
+    except (ConnectionClosed, asyncio.TimeoutError):
+        pass
+    finally:
+        if client is not None:
+            await client.close()
+
+
+async def handler(ws, path=None):
+    path = path or getattr(ws, "path", "/ws")
+    if path.startswith("/enroll"):
+        await enroll_handler(ws)
+        return
+
+    state = {"diar": [], "asr": [], "refined": []}
+    audio = AudioRing(max_seconds=180.0)
+    dirty = asyncio.Event()
+    stopped = asyncio.Event()
+    ready = set()
+    procs = []
+    tasks = []
+    read_tasks = []
+    embed_client = None
+    linker = None
+    recorder = None
+    recording_path = None
+    language = "vi"
+    stop_requested = False
+
+    try:
+        first = await asyncio.wait_for(ws.recv(), timeout=30)
+        config = json.loads(first) if isinstance(first, str) else {}
+        language = str(config.get("language") or "auto").strip() or "auto"
+
+        await send(ws, {"type": "status", "stage": "starting"})
+
+        if RECORD_AUDIO:
+            try:
+                RECORD_DIR.mkdir(parents=True, exist_ok=True)
+                recording_path = RECORD_DIR / (
+                    f"session-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.wav"
+                )
+                recorder = WavRecorder(recording_path)
+                print(f"[session] recording {recording_path}", flush=True)
+            except Exception as error:  # noqa: BLE001
+                recorder = None
+                await send(
+                    ws,
+                    {
+                        "type": "status",
+                        "stage": "warning",
+                        "component": "recording",
+                        "message": f"audio recording disabled: {error}",
+                    },
+                )
+
+        procs = []
+        diar = None
+        whisper = None
+
+        if Path(DIAR_BIN).exists():
+            diar_env = dict(os.environ)
+            if DIAR_LD_LIBRARY_PATH:
+                # Only the NeMo helper needs the bundled runtime libraries. The
+                # prefix also ships an older libstdc++, so it must never leak
+                # into whisper-helper's environment.
+                diar_env["LD_LIBRARY_PATH"] = DIAR_LD_LIBRARY_PATH
+            diar = await asyncio.create_subprocess_exec(
+                DIAR_BIN,
+                "--model",
+                DIAR_MODEL,
+                "--gpu",
+                GPU,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=diar_env,
+            )
+            procs.append(diar)
+        else:
+            await send(ws, {"type": "error", "component": "diar", "message": f"missing {DIAR_BIN}"})
+
+        if Path(WHISPER_BIN).exists():
+            whisper_env = dict(os.environ)
+            if GLOSSARY.hotwords and not whisper_env.get("FW_HOTWORDS"):
+                whisper_env["FW_HOTWORDS"] = GLOSSARY.hotwords
+            whisper = await asyncio.create_subprocess_exec(
+                WHISPER_BIN,
+                "--model",
+                WHISPER_MODEL,
+                "--language",
+                language,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=whisper_env,
+            )
+            procs.append(whisper)
+        else:
+            await send(
+                ws,
+                {
+                    "type": "status",
+                    "stage": "warning",
+                    "component": "whisper",
+                    "message": f"whisper helper missing ({WHISPER_BIN}); diarization only",
+                },
+            )
+
+        if not procs:
+            raise RuntimeError("no helpers available; build them with tools/diar-web/run.sh")
+
+        if SPEAKER_LINKER:
+            embed_client = EmbeddingClient(
+                SPEAKER_PYTHON,
+                SPEAKER_HELPER,
+                SPEAKER_MODEL,
+                SPEAKER_DEVICE,
+                SPEAKER_BACKEND,
+            )
+            if await embed_client.start():
+                linker = SpeakerLinker(embed_client.embed)
+            else:
+                embed_client = None
+                await send(
+                    ws,
+                    {
+                        "type": "status",
+                        "stage": "warning",
+                        "component": "linker",
+                        "message": "speaker linker unavailable; using raw diarization slots",
+                    },
+                )
+                print("[session] speaker linker unavailable", flush=True)
+
+        if diar is not None:
+            reader = asyncio.create_task(
+                read_helper(diar, "diar", state, dirty.set, ws, ready, linker, audio)
+            )
+            tasks.append(reader)
+            read_tasks.append(reader)
+            tasks.append(asyncio.create_task(drain_stderr(diar, "diar")))
+        if whisper is not None:
+            reader = asyncio.create_task(
+                read_helper(whisper, "whisper", state, dirty.set, ws, ready)
+            )
+            tasks.append(reader)
+            read_tasks.append(reader)
+            tasks.append(asyncio.create_task(drain_stderr(whisper, "whisper")))
+
+        tasks.append(asyncio.create_task(snapshot_loop(ws, state, dirty, stopped)))
+
+        # Feed each helper from its own queue so a slow transcription cannot
+        # starve the diarization stream (and vice versa).
+        write_queues = {}
+        for proc, name in ((diar, "diar"), (whisper, "whisper")):
+            if proc is not None:
+                queue = asyncio.Queue(maxsize=300)
+                write_queues[proc] = queue
+                tasks.append(asyncio.create_task(pump_audio(proc, queue)))
+                print(f"[session] audio pump started for {name}", flush=True)
+
+        print(
+            f"[session] start diar={diar is not None} whisper={whisper is not None} "
+            f"linker={linker is not None} language={language}",
+            flush=True,
+        )
+
+        audio_bytes = 0
+        audio_chunks = 0
+        audio_sq = 0.0
+        audio_samples = 0
+        non_finite_total = 0
+        async for message in ws:
+            if isinstance(message, (bytes, bytearray, memoryview)):
+                if not message:
+                    continue
+                data = bytes(message)
+                audio_chunks += 1
+                audio_bytes += len(data)
+
+                # A buggy resampler can emit NaN/inf; sanitize before both the
+                # RMS diagnostics and the helpers, otherwise NaN poisons the
+                # models and they produce no segments.
+                frames = np.frombuffer(data, dtype="<f4").copy()
+                if frames.size:
+                    bad = int(frames.size - np.count_nonzero(np.isfinite(frames)))
+                    if bad:
+                        non_finite_total += bad
+                        if non_finite_total == bad:
+                            print(f"[session] replaced {bad} non-finite samples", flush=True)
+                        frames = np.nan_to_num(
+                            frames, nan=0.0, posinf=0.0, neginf=0.0
+                        ).astype("<f4")
+                        data = frames.tobytes()
+
+                audio_sq += float(np.square(frames, dtype=np.float64).sum())
+                audio_samples += int(frames.size)
+                if audio_chunks == 1:
+                    rms = float(np.sqrt(np.mean(np.square(frames, dtype=np.float64)))) if frames.size else 0.0
+                    print(f"[session] first audio chunk {len(data)} bytes rms={rms:.5f}", flush=True)
+                elif audio_chunks % 50 == 0:
+                    rms = (audio_sq / audio_samples) ** 0.5 if audio_samples else 0.0
+                    print(
+                        f"[session] audio {audio_bytes / 1024:.0f} KB in {audio_chunks} chunks "
+                        f"rms={rms:.5f} nonfinite={non_finite_total}",
+                        flush=True,
+                    )
+                audio.append(frames)
+                if recorder is not None:
+                    try:
+                        recorder.append(frames)
+                    except Exception as error:  # noqa: BLE001
+                        print(f"[session] recorder failed: {error}", flush=True)
+                        recorder = None
+                for proc, queue in write_queues.items():
+                    try:
+                        queue.put_nowait(data)
+                    except asyncio.QueueFull:
+                        print(f"[session] audio queue full for {proc.pid}; dropping chunk", flush=True)
+            else:
+                try:
+                    control = json.loads(message)
+                except json.JSONDecodeError:
+                    continue
+                if control.get("type") == "summarize":
+                    await send(ws, {"type": "status", "stage": "summarizing"})
+                    try:
+                        summary = await summarize_transcript(
+                            state["refined"] or state["asr"]
+                        )
+                        await send(
+                            ws,
+                            {
+                                "type": "summary",
+                                "content": summary,
+                                "provider": SUMMARY_PROVIDER,
+                                "model": OPENCODE_MODEL if SUMMARY_PROVIDER != "ollama" else OLLAMA_MODEL,
+                            },
+                        )
+                    except Exception as error:  # noqa: BLE001
+                        await send(
+                            ws,
+                            {"type": "error", "component": "summary", "message": str(error)},
+                        )
+                    continue
+
+                if control.get("type") == "stop":
+                    stop_requested = True
+                    break
+    except (ConnectionClosed, asyncio.TimeoutError):
+        pass
+    except Exception as error:  # noqa: BLE001 - report any session failure
+        await send(ws, {"type": "error", "message": str(error)})
+    finally:
+        # Ask the helpers to flush their final utterance before cancelling the
+        # reader tasks; otherwise the last transcript segment is lost on Stop.
+        for proc in procs:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
+        if read_tasks:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*read_tasks, return_exceptions=True), timeout=8
+                )
+            except asyncio.TimeoutError:
+                pass
+        if recorder is not None:
+            recorder.close()
+        if state["asr"] or state["diar"]:
+            await send(ws, merge_speakers(state))
+
+        stopped.set()
+        if (
+            stop_requested
+            and recorder is not None
+            and recording_path is not None
+            and recorder.samples >= 16000
+        ):
+            try:
+                await refine_session(ws, state, recording_path, language)
+            except Exception as error:  # noqa: BLE001 - refinement is optional
+                print(f"[offline] refinement failed: {error}", flush=True)
+                await send(
+                    ws,
+                    {
+                        "type": "status",
+                        "stage": "warning",
+                        "component": "offline",
+                        "message": str(error),
+                    },
+                )
+
+        if embed_client is not None:
+            await embed_client.close()
+        for proc in procs:
+            await terminate_helper(proc)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            await ws.close()
+        except Exception:
+            pass
+
+
+async def main():
+    ssl_context = None
+    if TLS_CERT and TLS_KEY:
+        ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ssl_context.load_cert_chain(TLS_CERT, TLS_KEY)
+
+    missing = [path for path in (DIAR_BIN, WHISPER_BIN, DIAR_MODEL, WHISPER_MODEL) if not Path(path).exists()]
+    if missing:
+        print("missing required files:")
+        for path in missing:
+            print(f"  {path}")
+        print("build helpers with tools/diar-web/run.sh, or set DIAR_BIN/WHISPER_BIN/DIAR_MODEL/WHISPER_MODEL")
+
+    async with websockets.serve(
+        handler,
+        HOST,
+        PORT,
+        ssl=ssl_context,
+        process_request=process_request,
+        max_size=8 * 1024 * 1024,
+        ping_interval=20,
+        ping_timeout=20,
+    ):
+        scheme = "https" if ssl_context else "http"
+        print(f"listening on {scheme}://{HOST}:{PORT}")
+        if TOKEN:
+            print(f"open {scheme}://{HOST}:{PORT}/?token={TOKEN}")
+        else:
+            print(f"open {scheme}://{HOST}:{PORT}/")
+        await asyncio.Future()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

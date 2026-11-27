@@ -1,0 +1,85 @@
+{
+  "duration_s": 206.3,
+  "truth_speakers": 10,
+  "diar_segments": 49,
+  "linked_identities": 10,
+  "der": 14.8,
+  "accuracy": 88.1,
+  "miss": 11.1,
+  "false_alarm": 2.9,
+  "confusion": 0.8,
+  "purity": 92.1,
+  "ids_per_truth": 2.4,
+  "word_attribution": 96.3,
+  "words_checked": 570,
+  "ambiguous_entries": 25,
+  "ambiguous_words": 233,
+  "unknown_words": 0,
+  "reentry_stability": 100.0,
+  "reentry": {
+    "S01": {
+      "first": "S01",
+      "last": "S01",
+      "turns": 8
+    },
+    "S02": {
+      "first": "S02",
+      "last": "S02",
+      "turns": 6
+    },
+    "S03": {
+      "first": "S03",
+      "last": "S03",
+      "turns": 6
+    },
+    "S04": {
+      "first": "S04",
+      "last": "S04",
+      "turns": 4
+    },
+    "S05": {
+      "first": "S05",
+      "last": "S05",
+      "turns": 4
+    },
+    "S06": {
+      "first": "S06",
+      "last": "S06",
+      "turns": 9
+    },
+    "S07": {
+      "first": "S07",
+      "last": "S07",
+      "turns": 5
+    },
+    "S08": {
+      "first": "S08",
+      "last": "S08",
+      "turns": 4
+    },
+    "S09": {
+      "first": "S09",
+      "last": "S09",
+      "turns": 5
+    },
+    "S10": {
+      "first": "S10",
+      "last": "S10",
+      "turns": 7
+    }
+  },
+  "silence_segments": 0,
+  "silence_words": 0,
+  "mapping": {
+    "1": "S01",
+    "2": "S02",
+    "3": "S03",
+    "4": "S04",
+    "5": "S05",
+    "6": "S06",
+    "7": "S07",
+    "8": "S08",
+    "9": "S10",
+    "10": "S09"
+  }
+}

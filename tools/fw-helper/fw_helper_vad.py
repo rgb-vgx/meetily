@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""faster-whisper + Silero VAD sidecar (same JSONL protocol as whisper-helper).
+
+stdin:  float32 little-endian mono 16 kHz PCM
+stdout: {"type":"ready"...}, {"type":"asr","id","start","end","text"}
+
+Silero VAD finalizes utterances on a rolling buffer, then PhoWhisper transcribes
+each finalized utterance. This matches faster-whisper's file-level VAD quality
+while still streaming.
+"""
+
+import json
+import os
+import re
+import sys
+import time
+from collections import deque
+
+import numpy as np
+
+from faster_whisper import WhisperModel
+from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+SR = 16000
+VAD_INTERVAL = int(0.8 * SR)  # run VAD every 0.8 s of new audio
+FINALIZE_MARGIN = int(0.8 * SR)  # wait 0.8 s after speech before finalizing
+MAX_BUFFER = 45 * SR
+MODEL_ID = os.environ.get("FW_MODEL", "kiendt/PhoWhisper-large-ct2")
+DEVICE = os.environ.get("FW_DEVICE", "cuda")
+COMPUTE = os.environ.get("FW_COMPUTE", "float16")
+VAD_OPTIONS = VadOptions(
+    threshold=0.55,
+    min_speech_duration_ms=300,
+    min_silence_duration_ms=700,
+    speech_pad_ms=350,
+    max_speech_duration_s=12,
+)
+INITIAL_PROMPT = os.environ.get("FW_PROMPT", "").strip()
+HOTWORDS = os.environ.get("FW_HOTWORDS", "").strip()
+HOTWORDS_FILE = os.environ.get("FW_HOTWORDS_FILE", "").strip()
+if HOTWORDS_FILE:
+    try:
+        with open(HOTWORDS_FILE, encoding="utf-8") as handle:
+            HOTWORDS = " ".join(line.strip() for line in handle if line.strip())
+    except OSError as error:
+        print(json.dumps({"type": "status", "stage": "warning",
+                          "message": f"hotwords file: {error}"}), flush=True)
+TARGET_RMS = 0.05
+MAX_GAIN = 4.0
+HALLUCINATIONS = (
+    "đăng ký kênh",
+    "ủng hộ kênh",
+    "thanks for watching",
+    "thank you for watching",
+    "subscribe",
+    "phụ đề",
+    "ghiền mì gõ",
+    # Prompt-echo / silence hallucinations seen with large-v3 on room tone.
+    "đây là bản ghi cuộc họp",
+    "bản ghi cuộc họp tiếng việt",
+    "cảm ơn các bạn đã theo dõi",
+    "cảm ơn các bạn đã xem",
+    "hẹn gặp lại",
+    "like và subscribe",
+    "hãy subscribe",
+)
+
+
+def normalize_text(text: str) -> str:
+    text = text.lower().strip()
+    text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def is_recent_duplicate(text: str, recent: deque) -> bool:
+    key = normalize_text(text)
+    if len(key) < 12:
+        return False
+    return key in recent
+
+
+def is_bad_text(text: str) -> bool:
+    cleaned = text.lower().strip()
+    if not cleaned:
+        return True
+    if any(phrase in cleaned for phrase in HALLUCINATIONS):
+        return True
+    words = cleaned.split()
+    if len(words) == 1 and len(cleaned) <= 2:
+        return True
+    if len(words) >= 3 and len(set(words)) == 1:
+        return True
+    if len(words) >= 5 and len(set(words)) / len(words) < 0.25:
+        return True
+    return False
+
+
+def normalize_level(samples: np.ndarray) -> np.ndarray:
+    """Lift quiet speech to a usable level without amplifying room tone."""
+    if samples.size == 0:
+        return samples
+    rms = float(np.sqrt(np.mean(np.square(samples, dtype=np.float64))))
+    if rms <= 0.002 or rms >= TARGET_RMS:
+        return samples
+    gain = min(TARGET_RMS / rms, MAX_GAIN)
+    peak = float(np.max(np.abs(samples)))
+    if peak > 0.0:
+        gain = min(gain, 0.99 / peak)
+    if gain <= 1.0:
+        return samples
+    return (samples * gain).astype(np.float32)
+
+
+def emit(payload):
+    print(json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+def parse_language():
+    args = sys.argv[1:]
+    language = "vi"
+    for index, arg in enumerate(args):
+        if arg == "--language" and index + 1 < len(args):
+            language = args[index + 1]
+    return None if language in ("", "auto") else language
+
+
+def main():
+    language = parse_language()
+    started = time.time()
+    emit({"type": "status", "stage": "loading", "model": MODEL_ID})
+    model = WhisperModel(MODEL_ID, device=DEVICE, compute_type=COMPUTE)
+    emit({"type": "ready", "model": MODEL_ID, "vad": "silero", "load_ms": int((time.time() - started) * 1000)})
+
+    audio = np.zeros(0, dtype=np.float32)
+    buffer_start = 0  # absolute sample index of audio[0]
+    processed_end = 0  # absolute sample index already emitted
+    since_vad = 0
+    next_id = 0
+    recent_texts = deque(maxlen=6)
+
+    def transcribe(samples, start_sample):
+        nonlocal next_id
+        samples = normalize_level(samples)
+        if len(samples) < SR:
+            samples = np.pad(samples, (0, SR - len(samples)))
+        try:
+            segments, _ = model.transcribe(
+                samples,
+                language=language,
+                vad_filter=False,
+                beam_size=5,
+                initial_prompt=INITIAL_PROMPT or None,
+                hotwords=HOTWORDS or None,
+                condition_on_previous_text=False,
+                word_timestamps=True,
+                no_speech_threshold=0.6,
+                log_prob_threshold=-1.0,
+                compression_ratio_threshold=2.4,
+                temperature=[0.0, 0.2, 0.4],
+            )
+        except Exception as error:  # noqa: BLE001
+            emit({"type": "error", "message": f"whisper failed: {error}"})
+            return
+        base = start_sample / SR
+        for segment in segments:
+            text = segment.text.strip()
+            if not text or is_bad_text(text):
+                continue
+            if is_recent_duplicate(text, recent_texts):
+                continue
+            no_speech = float(getattr(segment, "no_speech_prob", 0.0))
+            avg_logprob = float(getattr(segment, "avg_logprob", 0.0))
+            compression = float(getattr(segment, "compression_ratio", 0.0))
+            if no_speech > 0.6 and avg_logprob < -1.0:
+                continue
+            words = []
+            for word in getattr(segment, "words", None) or []:
+                word_text = str(getattr(word, "word", "")).strip()
+                if not word_text:
+                    continue
+                words.append(
+                    {
+                        "word": getattr(word, "word", ""),
+                        "start": base + float(getattr(word, "start", segment.start)),
+                        "end": base + float(getattr(word, "end", segment.end)),
+                        "probability": float(getattr(word, "probability", 0.0)),
+                    }
+                )
+            probabilities = [word["probability"] for word in words]
+            word_confidence = sum(probabilities) / len(probabilities) if probabilities else None
+            duration = max(0.05, float(segment.end) - float(segment.start))
+            words_count = len(text.split())
+            chars_per_second = len(text) / duration
+            low_confidence = (
+                no_speech > 0.6
+                or avg_logprob < -1.0
+                or compression > 2.4
+                or (word_confidence is not None and word_confidence < 0.45)
+                # Whisper can turn a 300 ms noise burst into a whole sentence.
+                or (duration < 0.6 and words_count >= 6)
+                or chars_per_second > 25.0
+            )
+            recent_texts.append(normalize_text(text))
+            next_id += 1
+            emit(
+                {
+                    "type": "asr",
+                    "id": next_id,
+                    "start": base + float(segment.start),
+                    "end": base + float(segment.end),
+                    "text": text,
+                    "words": words,
+                    "avg_logprob": avg_logprob,
+                    "no_speech_prob": no_speech,
+                    "compression_ratio": compression,
+                    "word_confidence": word_confidence,
+                    "low_confidence": low_confidence,
+                }
+            )
+
+    def process(final=False):
+        nonlocal processed_end, audio, buffer_start
+        if len(audio) < int(0.3 * SR):
+            return
+        try:
+            stamps = get_speech_timestamps(audio, VAD_OPTIONS, sampling_rate=SR)
+        except Exception as error:  # noqa: BLE001
+            emit({"type": "error", "message": f"vad failed: {error}"})
+            return
+        for stamp in stamps:
+            start = int(stamp["start"])
+            end = int(stamp["end"])
+            abs_start = buffer_start + start
+            abs_end = buffer_start + end
+            if abs_end <= processed_end:
+                continue
+            if abs_start < processed_end:
+                start = processed_end - buffer_start
+            if not final and end > len(audio) - FINALIZE_MARGIN:
+                continue
+            if end - start < int(0.15 * SR):
+                continue
+            transcribe(audio[start:end], abs_start)
+            processed_end = max(processed_end, abs_end)
+
+        # Drop audio that is safely before the finalized point.
+        drop = processed_end - buffer_start - int(1.0 * SR)
+        if drop > 10 * SR and len(audio) > MAX_BUFFER // 2:
+            audio = audio[drop:]
+            buffer_start += drop
+
+    stdin = sys.stdin.buffer
+    while True:
+        chunk = stdin.read(int(0.2 * SR) * 4)
+        if not chunk:
+            break
+        usable = len(chunk) // 4 * 4
+        if usable:
+            audio = np.concatenate([audio, np.frombuffer(chunk[:usable], dtype="<f4").astype(np.float32)])
+            since_vad += usable // 4
+        if since_vad >= VAD_INTERVAL:
+            process(final=False)
+            since_vad = 0
+        if len(audio) > MAX_BUFFER:
+            process(final=True)
+
+    process(final=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:  # noqa: BLE001
+        emit({"type": "error", "message": str(error)})
+        raise

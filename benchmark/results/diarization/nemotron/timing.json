@@ -1,0 +1,50 @@
+{
+  "vi_94": {
+    "segments": 16,
+    "speakers": 4,
+    "elapsed_s": 1.99,
+    "duration_s": 94.1
+  },
+  "vi_3spk_90": {
+    "segments": 10,
+    "speakers": 3,
+    "elapsed_s": 1.09,
+    "duration_s": 48.3
+  },
+  "vi_4spk_noisy_90": {
+    "segments": 8,
+    "speakers": 3,
+    "elapsed_s": 0.93,
+    "duration_s": 38.9
+  },
+  "vi_4spk_fast_70": {
+    "segments": 11,
+    "speakers": 4,
+    "elapsed_s": 0.59,
+    "duration_s": 18.0
+  },
+  "stress10": {
+    "segments": 49,
+    "speakers": 8,
+    "elapsed_s": 3.45,
+    "duration_s": 206.3
+  },
+  "complex_stress": {
+    "segments": 51,
+    "speakers": 5,
+    "elapsed_s": 3.29,
+    "duration_s": 192.8
+  },
+  "ES2011a_300": {
+    "segments": 73,
+    "speakers": 4,
+    "elapsed_s": 4.69,
+    "duration_s": 300.0
+  },
+  "ES2011b_300": {
+    "segments": 53,
+    "speakers": 4,
+    "elapsed_s": 4.68,
+    "duration_s": 300.0
+  }
+}

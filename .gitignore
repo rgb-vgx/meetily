@@ -77,3 +77,10 @@ experiments/
 target/
 
 frontend/src-tauri/binaries/
+# local test artifacts
+docs/~$*
+tools/nemo-diar-helper/nemo-diar-helper
+
+# Python caches
+__pycache__/
+*.pyc

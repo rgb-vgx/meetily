@@ -1,0 +1,230 @@
+[
+  {
+    "section": "terms",
+    "name": "all-hands",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "meeting note",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "GPU",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "VRAM",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "Windows",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "Linux",
+    "in_reference": true,
+    "found": false
+  },
+  {
+    "section": "terms",
+    "name": "PulseAudio",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "Nemotron",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "speaker",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "transcript",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "PDF",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "voiceprint",
+    "in_reference": true,
+    "found": false
+  },
+  {
+    "section": "terms",
+    "name": "compliance",
+    "in_reference": true,
+    "found": false
+  },
+  {
+    "section": "terms",
+    "name": "action item",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "retry",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "buffer",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "terms",
+    "name": "chunk",
+    "in_reference": true,
+    "found": false
+  },
+  {
+    "section": "terms",
+    "name": "dashboard",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "numbers_dates",
+    "name": "10 người",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "numbers_dates",
+    "name": "30 file",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "numbers_dates",
+    "name": "12GB",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "numbers_dates",
+    "name": "80%",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "numbers_dates",
+    "name": "8 slot",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "numbers_dates",
+    "name": "10 file",
+    "in_reference": true,
+    "found": false
+  },
+  {
+    "section": "numbers_dates",
+    "name": "30 ngày",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "numbers_dates",
+    "name": "1 phút",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "numbers_dates",
+    "name": "thứ Sáu",
+    "in_reference": true,
+    "found": false
+  },
+  {
+    "section": "numbers_dates",
+    "name": "thứ Năm",
+    "in_reference": true,
+    "found": false
+  },
+  {
+    "section": "action_items",
+    "name": "QA chạy lại bộ 10 file nhiễu",
+    "in_reference": true,
+    "found": false
+  },
+  {
+    "section": "action_items",
+    "name": "Test Windows + tai nghe",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "action_items",
+    "name": "Đặt thiết bị test trước thứ Năm",
+    "in_reference": true,
+    "found": false
+  },
+  {
+    "section": "action_items",
+    "name": "Thêm biểu đồ số speaker",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "action_items",
+    "name": "Thêm linker cho slot reuse",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "action_items",
+    "name": "Xuất biên bản PDF",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "action_items",
+    "name": "Voice enrollment tùy chọn",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "action_items",
+    "name": "Compliance thời gian lưu",
+    "in_reference": true,
+    "found": false
+  },
+  {
+    "section": "action_items",
+    "name": "Dọn file sau 30 ngày",
+    "in_reference": true,
+    "found": true
+  },
+  {
+    "section": "action_items",
+    "name": "Demo thứ Sáu",
+    "in_reference": true,
+    "found": false
+  }
+]

@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""P0 regression tests: word-level merge and speaker linking."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+WEB = Path(__file__).resolve().parent
+sys.path.insert(0, str(WEB))
+
+from audio_ring import AudioRing  # noqa: E402
+from server import _transcript_text, merge_speakers  # noqa: E402
+from enrollment import EnrollmentStore  # noqa: E402
+from glossary import Glossary  # noqa: E402
+from speaker_linker import LinkerConfig, SpeakerLinker  # noqa: E402
+from wav_recorder import WavRecorder  # noqa: E402
+
+
+class MergeTests(unittest.TestCase):
+    def test_splits_one_asr_segment_at_speaker_change(self):
+        state = {
+            "diar": [
+                {"start": 0.0, "end": 2.0, "speaker": 1},
+                {"start": 2.0, "end": 4.0, "speaker": 2},
+            ],
+            "asr": [
+                {
+                    "id": 7,
+                    "start": 0.0,
+                    "end": 4.0,
+                    "text": "xin chào tất cả",
+                    "words": [
+                        {"word": " xin", "start": 0.0, "end": 0.5, "probability": 0.9},
+                        {"word": " chào", "start": 0.5, "end": 1.0, "probability": 0.9},
+                        {"word": " tất", "start": 2.1, "end": 2.5, "probability": 0.8},
+                        {"word": " cả", "start": 2.5, "end": 3.0, "probability": 0.8},
+                    ],
+                }
+            ],
+        }
+        result = merge_speakers(state)
+        self.assertEqual([entry["speaker"] for entry in result["asr"]], [1, 2])
+        self.assertEqual([entry["text"] for entry in result["asr"]], ["xin chào", "tất cả"])
+        self.assertEqual(result["asr"][0]["id"], "7.1")
+        self.assertEqual(result["asr"][1]["id"], "7.2")
+
+    def test_nearest_speaker_fallback(self):
+        state = {
+            "diar": [{"start": 0.0, "end": 1.0, "speaker": 3}],
+            "asr": [
+                {
+                    "id": 1,
+                    "start": 1.3,
+                    "end": 1.8,
+                    "text": "dạ",
+                    "words": [{"word": " dạ", "start": 1.3, "end": 1.8, "probability": 0.7}],
+                }
+            ],
+        }
+        result = merge_speakers(state)
+        self.assertEqual(result["asr"][0]["speaker"], 3)
+
+    def test_falls_back_to_segment_level_without_words(self):
+        state = {
+            "diar": [{"start": 0.0, "end": 2.0, "speaker": 2}],
+            "asr": [{"id": 1, "start": 0.0, "end": 2.0, "text": "hello"}],
+        }
+        result = merge_speakers(state)
+        self.assertEqual(result["asr"][0]["speaker"], 2)
+        self.assertEqual(result["asr"][0]["id"], 1)
+
+    def test_merge_carries_enrolled_name(self):
+        state = {
+            "diar": [{"start": 0.0, "end": 2.0, "speaker": 1, "speaker_name": "Mai Anh"}],
+            "asr": [
+                {
+                    "id": 1,
+                    "start": 0.0,
+                    "end": 2.0,
+                    "text": "xin chào",
+                    "words": [{"word": " xin", "start": 0.0, "end": 1.0, "probability": 0.9},
+                              {"word": " chào", "start": 1.0, "end": 2.0, "probability": 0.9}],
+                }
+            ],
+        }
+        result = merge_speakers(state)
+        self.assertEqual(result["asr"][0]["speaker_name"], "Mai Anh")
+        self.assertIn("Mai Anh", _transcript_text(result["asr"]))
+
+    def test_edge_word_is_not_forced_to_speaker(self):
+        state = {
+            "diar": [{"start": 0.0, "end": 0.5, "speaker": 1}],
+            "asr": [{"id": 1, "start": 2.0, "end": 2.3, "text": "ừm",
+                     "words": [{"word": " ừm", "start": 2.0, "end": 2.3, "probability": 0.8}]}],
+        }
+        result = merge_speakers(state)["asr"][0]
+        self.assertIsNone(result["speaker"])
+        self.assertTrue(result["speaker_ambiguous"])
+
+    def test_overlap_word_is_marked_ambiguous(self):
+        state = {
+            "diar": [
+                {"start": 0.0, "end": 2.0, "speaker": 1},
+                {"start": 1.0, "end": 3.0, "speaker": 2},
+            ],
+            "asr": [{"id": 1, "start": 1.2, "end": 1.8, "text": "chồng tiếng",
+                     "words": [{"word": " chồng", "start": 1.2, "end": 1.5, "probability": 0.8},
+                               {"word": " tiếng", "start": 1.5, "end": 1.8, "probability": 0.8}]}],
+        }
+        result = merge_speakers(state)["asr"][0]
+        self.assertIsNotNone(result["speaker"])
+        self.assertTrue(result["speaker_ambiguous"])
+
+    def test_summary_skips_low_confidence_segments(self):
+        entries = [
+            {"start": 0.0, "end": 2.0, "text": "quyết định chốt", "speaker": 1},
+            {"start": 2.0, "end": 2.3, "text": "text rác", "speaker": 2,
+             "low_confidence": True},
+        ]
+        text = _transcript_text(entries)
+        self.assertIn("quyết định chốt", text)
+        self.assertNotIn("text rác", text)
+
+    def test_summary_falls_back_when_everything_is_low_confidence(self):
+        entries = [{"start": 0.0, "end": 2.0, "text": "chỉ có một câu",
+                    "speaker": 1, "low_confidence": True}]
+        text = _transcript_text(entries)
+        self.assertIn("chỉ có một câu", text)
+        self.assertIn("[low-confidence]", text)
+
+    def test_keeps_low_confidence_flag(self):
+        state = {
+            "diar": [{"start": 0.0, "end": 1.0, "speaker": 1}],
+            "asr": [
+                {
+                    "id": 1,
+                    "start": 0.0,
+                    "end": 1.0,
+                    "text": "ừ",
+                    "low_confidence": True,
+                    "words": [{"word": " ừ", "start": 0.0, "end": 1.0, "probability": 0.2}],
+                }
+            ],
+        }
+        result = merge_speakers(state)
+        self.assertTrue(result["asr"][0]["low_confidence"])
+
+
+async def _identity_embed(samples: np.ndarray) -> np.ndarray:
+    mean = float(np.mean(samples))
+    if mean > 0.4:
+        return np.asarray([1.0, 0.0], dtype=np.float32)
+    return np.asarray([0.0, 1.0], dtype=np.float32)
+
+
+def _tones(value: float, seconds: float) -> np.ndarray:
+    return np.full(int(seconds * 16000), value, dtype=np.float32)
+
+
+class EnrollmentTests(unittest.TestCase):
+    def test_add_match_and_reload(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "enrollments.json"
+            store = EnrollmentStore(str(path))
+            self.assertTrue(store.add("Mai Anh", np.asarray([1.0, 0.0])))
+            self.assertTrue(store.add("Thiện Minh", np.asarray([0.0, 1.0])))
+            name, score = store.match(np.asarray([0.98, 0.02]))
+            self.assertEqual(name, "Mai Anh")
+            self.assertGreater(score, 0.9)
+            reloaded = EnrollmentStore(str(path))
+            self.assertEqual(reloaded.names(), ["Mai Anh", "Thiện Minh"])
+            name, _ = reloaded.match(np.asarray([0.02, 0.98]))
+            self.assertEqual(name, "Thiện Minh")
+
+    def test_below_threshold_returns_none(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = EnrollmentStore(str(Path(tmp) / "enrollments.json"))
+            store.add("Mai Anh", np.asarray([1.0, 0.0]))
+            name, score = store.match(np.asarray([0.0, 1.0]))
+            self.assertIsNone(name)
+            self.assertLess(score, 0.55)
+
+
+class GlossaryTests(unittest.TestCase):
+    def test_alias_replacement_and_hotwords(self):
+        glossary = Glossary(["Meetily", "Nemotron"], {"meeting note": ["mít tinh nốt"]})
+        self.assertEqual(glossary.apply("bài mít tinh nốt hôm nay"), "bài meeting note hôm nay")
+        self.assertIn("Meetily", glossary.hotwords)
+        self.assertEqual(glossary.apply("mít tinh nốtx"), "mít tinh nốtx")
+
+    def test_load_missing_file_is_empty(self):
+        glossary = Glossary.load("/tmp/does-not-exist-glossary.json")
+        self.assertEqual(glossary.hotwords, "")
+        self.assertEqual(glossary.apply("abc"), "abc")
+
+
+class RecorderTests(unittest.TestCase):
+    def test_writes_valid_wav(self):
+        import tempfile
+        import wave
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "session.wav"
+            recorder = WavRecorder(path)
+            recorder.append(np.zeros(16000, dtype=np.float32))
+            recorder.close()
+            with wave.open(str(path), "rb") as handle:
+                self.assertEqual(handle.getframerate(), 16000)
+                self.assertEqual(handle.getnchannels(), 1)
+                self.assertEqual(handle.getnframes(), 16000)
+
+
+class LinkerTests(unittest.TestCase):
+    def test_reuses_identity_when_slot_is_recycled(self):
+        audio = AudioRing()
+        audio.append(_tones(0.6, 2.0))  # A
+        audio.append(_tones(0.2, 2.0))  # B
+        audio.append(_tones(0.2, 2.0))  # B on slot 1
+        audio.append(_tones(0.6, 2.0))  # A returns on slot 1
+
+        segments = [
+            {"start": 0.0, "end": 2.0, "speaker": 1},
+            {"start": 2.0, "end": 4.0, "speaker": 2},
+            {"start": 4.0, "end": 6.0, "speaker": 1},
+            {"start": 6.0, "end": 8.0, "speaker": 1},
+        ]
+        linker = SpeakerLinker(_identity_embed, LinkerConfig(stable_lag_s=0.0))
+        result = asyncio.run(linker.label(segments, audio))
+        self.assertEqual([segment["speaker"] for segment in result], [1, 2, 2, 1])
+
+    def test_short_mismatches_do_not_invent_a_speaker(self):
+        audio = AudioRing()
+        audio.append(_tones(0.6, 2.0))   # A -> identity 1
+        audio.append(_tones(0.3, 0.8))   # mismatch
+        audio.append(_tones(0.3, 0.8))   # mismatch
+        audio.append(_tones(0.3, 0.8))   # mismatch (2.4 s < 2.5 s)
+        segments = [
+            {"start": 0.0, "end": 2.0, "speaker": 1},
+            {"start": 2.0, "end": 2.8, "speaker": 1},
+            {"start": 2.8, "end": 3.6, "speaker": 1},
+            {"start": 3.6, "end": 4.4, "speaker": 1},
+        ]
+        linker = SpeakerLinker(_identity_embed, LinkerConfig(stable_lag_s=0.0))
+        result = asyncio.run(linker.label(segments, audio))
+        self.assertEqual([segment["speaker"] for segment in result], [1, 1, 1, 1])
+
+    def test_mismatch_does_not_invent_speaker(self):
+        audio = AudioRing()
+        audio.append(_tones(0.6, 2.0))
+        audio.append(_tones(0.3, 0.8))
+        audio.append(_tones(0.3, 0.8))
+        audio.append(_tones(0.3, 0.8))
+        audio.append(_tones(0.3, 0.8))
+        segments = [
+            {"start": 0.0, "end": 2.0, "speaker": 1},
+            {"start": 2.0, "end": 2.8, "speaker": 1},
+            {"start": 2.8, "end": 3.6, "speaker": 1},
+            {"start": 3.6, "end": 4.4, "speaker": 1},
+            {"start": 4.4, "end": 5.2, "speaker": 1},
+        ]
+        linker = SpeakerLinker(
+            _identity_embed,
+            LinkerConfig(
+                stable_lag_s=0.0,
+                new_speaker_s=2.5,
+                strong_mismatch=0.2,
+                strong_mismatch_s=2.0,
+            ),
+        )
+        result = asyncio.run(linker.label(segments, audio))
+        self.assertEqual([segment["speaker"] for segment in result], [1, 1, 1, 1, 1])
+
+    def test_split_slot_into_two_speakers(self):
+        linker = SpeakerLinker(_identity_embed, LinkerConfig(stable_lag_s=0.0))
+        linker.slot_identity = {slot: slot for slot in range(1, 9)}
+        vectors = [np.asarray([1.0, 0.0], dtype=np.float32)] * 4 + [
+            np.asarray([0.0, 1.0], dtype=np.float32)
+        ] * 4
+        output = []
+        for index, vector in enumerate(vectors):
+            start = float(index * 3)
+            end = start + 3.0
+            linker.segment_embeddings.append((1, start, end, vector, 3.0))
+            output.append({"start": start, "end": end, "speaker": 1, "_slot": 1})
+        linker._split_slots(output)
+        self.assertIn(1, linker.split_slots)
+        self.assertEqual(len({segment["speaker"] for segment in output}), 2)
+        self.assertEqual(len(linker.slot_subcentroids[1]), 2)
+
+    def test_cannot_link_two_concurrent_slots(self):
+        audio = AudioRing()
+        audio.append(_tones(0.6, 5.0))
+        segments = [
+            {"start": 0.0, "end": 3.0, "speaker": 1},
+            {"start": 1.0, "end": 5.0, "speaker": 2},
+        ]
+        linker = SpeakerLinker(_identity_embed, LinkerConfig(stable_lag_s=0.0))
+        result = asyncio.run(linker.label(segments, audio))
+        self.assertNotEqual(result[0]["speaker"], result[1]["speaker"])
+
+    def test_audio_ring_slices_across_chunks(self):
+        ring = AudioRing()
+        ring.append(_tones(0.1, 1.0))
+        ring.append(_tones(0.9, 1.0))
+        piece = ring.slice(0.5, 1.5)
+        self.assertIsNotNone(piece)
+        self.assertEqual(piece.size, 16000)
+        self.assertAlmostEqual(float(piece[0]), 0.1, places=5)
+        self.assertAlmostEqual(float(piece[-1]), 0.9, places=5)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

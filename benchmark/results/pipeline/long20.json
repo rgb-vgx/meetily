@@ -1,0 +1,15 @@
+{
+  "duration_s": 1249.7,
+  "truth_speakers": 10,
+  "diar_segments": 296,
+  "linked_identities": 9,
+  "der": 26.3,
+  "accuracy": 76.6,
+  "purity": 84.8,
+  "ids_per_truth": 3.0,
+  "word_attribution": 84.2,
+  "words_checked": 3304,
+  "reentry_stability": 70.0,
+  "silence_segments": 0,
+  "silence_words": 0
+}
