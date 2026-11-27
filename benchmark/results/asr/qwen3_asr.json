@@ -1,0 +1,9 @@
+{
+  "model": "Qwen3-ASR-0.6B",
+  "load_s": 1.1,
+  "asr_s": 10.0,
+  "rtf": 0.049,
+  "chars": 1827,
+  "wer_pct": 65.5,
+  "language": "Vietnamese"
+}

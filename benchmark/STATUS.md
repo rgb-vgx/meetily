@@ -22,7 +22,7 @@
 ## P2 — MOSS completed, Qwen blocked
 
 - **MOSS-Transcribe-Diarize**: clean download completed at `/mnt/data/models/moss-transcribe-diarize`; stress10 DER 9.9%, text WER 21.8%; hybrid with large-v3: DER 8.4%, word attribution 94.9%. Over-splits to 12 speakers on stress10.
-- **Qwen3-ASR**: no verified runner/weights in this environment; not benchmarked.
+- **Qwen3-ASR**: benchmarked 0.6B/1.7B (transformers backend). 1.7B clean 13.1% WER, stress10 28.1%; 0.6B stress10 65.5%. Not a drop-in replacement for large-v3 on complex meetings.
 - **Nemotron-3.5-Transcribe-30B**: skipped; 12 GB GPU is insufficient.
 
 ## P3 — blocked

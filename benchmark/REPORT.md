@@ -57,6 +57,9 @@ WER chuẩn hoá (NFC, lowercase, bỏ punctuation), glossary áp dụng sau ASR
 | stress10 | large-v3 | **18.1%** | 18.1% | 4/4 |
 | stress10 | PhoWhisper-large | 29.1% | 29.1% | 1/4 |
 | stress10 | Nemotron-3.5-0.6B | 55.7% | 55.7% | 1/4 |
+| vi_94 | Qwen3-ASR-1.7B | **13.1%** | — | — |
+| stress10 | Qwen3-ASR-1.7B | 28.1% | — | — |
+| stress10 | Qwen3-ASR-0.6B | 65.5% | — | — |
 
 - RTF ASR (không tính load): large-v3 ~0.077–0.089; PhoWhisper ~0.079–0.098; Nemotron 3.5 ~0.085–0.316.
 - MOSS-Transcribe-Diarize local: WER stress10 **21.8%** (text), DER stress10 9.9%, complex_stress 6.0%. MOSS là end-to-end SA-ASR; ASR text kém large-v3 nhưng diarization tốt hơn.
@@ -212,10 +215,17 @@ Sau khi tải lại weights sạch bằng HF token:
 - So với pipeline live Nemotron + linker + large-v3: DER 14.8%, word attribution 96.3%.
 - Kết luận: MOSS là ứng viên **offline diarization/SA-ASR** rất mạnh, nhưng over-split 12 speaker và text WER kém large-v3. Cần global identity merge trước khi dùng làm final transcript.
 
-### 10.6. Trạng thái P2/P3
+### 10.6. Qwen3-ASR — P2 result
+
+- Qwen3-ASR-1.7B: vi_94 clean **13.1% WER** (tốt hơn large-v3 raw 18.3%), stress10 **28.1%** (kém large-v3 18.1%).
+- Qwen3-ASR-0.6B: stress10 **65.5% WER** — không phù hợp.
+- Cả hai load bằng transformers backend, RTF ~0.05–0.08 trên 12 GB GPU; không có speaker attribution, cần ghép diarization/linker.
+- Kết luận: Qwen 1.7B đáng thử cho **clean/offline**, nhưng chưa thay large-v3 cho meeting overlap/noise. Cần test trên gold set thật.
+
+### 10.7. Trạng thái P2/P3
 
 - **P2 — MOSS**: đã force-download bản sạch vào `/mnt/data/models/moss-transcribe-diarize`; benchmark xong (xem 10.5).
-- **P2 — Qwen3-ASR**: chưa có runner/weights xác minh trong môi trường này; chưa benchmark.
+- **P2 — Qwen3-ASR**: đã benchmark 0.6B/1.7B; 1.7B clean 13.1%, stress10 28.1%; không thay large-v3 cho meeting phức tạp.
 - **P2 — Nemotron-3.5-Transcribe-30B**: bỏ qua trên máy 12 GB; cần GPU 24 GB+ (tốt nhất 48–80 GB) và đúng variant.
 - **P3 — Fine-tune/LoRA**: chưa đủ 10–30 giờ audio thật đã kiểm tra; chưa nên làm.
 
