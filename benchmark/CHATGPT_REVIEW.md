@@ -53,3 +53,10 @@ Ba lỗi đo lường: DER không đồng nhất collar/overlap/UEM/mapping; ide
 | Qwen3-ASR | Hoãn đến khi có gold set |
 | Fine-tune | Hoãn |
 | Entity/action | Đầu tư ngay |
+
+## Cập nhật sau review (28/11)
+
+- **MOSS-Transcribe-Diarize** đã tải sạch và chạy: DER stress10 9.9%, complex5 6.0%; text WER 21.8%; hybrid MOSS diar + large-v3 word attribution 94.9%. Mạnh cho offline diarization nhưng over-split 12 speaker.
+- **Qwen3-ASR**: 1.7B WER clean 13.1%, stress10 28.1%; 0.6B stress10 65.5%. Không thay large-v3 cho meeting phức tạp.
+- **Global re-clustering naive k-means**: long20 DER 43.7%, attribution 64.9% — tệ hơn baseline; cần prototype/cannot-link/quality filtering.
+- **P0 gold set thật 4–6 h** và **P3 fine-tune 10–30 h** vẫn blocked vì chưa có dữ liệu thật/annotation.
