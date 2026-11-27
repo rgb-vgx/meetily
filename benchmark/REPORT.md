@@ -33,6 +33,7 @@ DER theo pyannote.metrics, collar 0.25 s, overlap được tính.
 | DiariZen large-v2 | 24.97% | 26.56% | 19.37% | 0.47% | 5.12% | 6 |
 | Sortformer (archived) | 18.29% | **16.92%** | 12.10% | 2.56% | 3.62% | 6 |
 | MOSS (archived) | 23.20% | 15.39% | 10.97% | 9.55% | 2.68% | 6 |
+| MOSS local (2 hard clip) | **8.14%** | 7.96% | 3.84% | 0.15% | 4.15% | 2 |
 
 Lưu ý: Sortformer/MOSS không chạy lại được đầy đủ (thiếu weights/runner) và không có stress10/complex5; không so sánh trực tiếp với Nemotron trên 8 clip. Trên stress10, Nemotron raw có 8 identity/DER 22.9%; sau linker + slot splitting đạt 10 identity/DER 14.8%.
 
@@ -58,6 +59,7 @@ WER chuẩn hoá (NFC, lowercase, bỏ punctuation), glossary áp dụng sau ASR
 | stress10 | Nemotron-3.5-0.6B | 55.7% | 55.7% | 1/4 |
 
 - RTF ASR (không tính load): large-v3 ~0.077–0.089; PhoWhisper ~0.079–0.098; Nemotron 3.5 ~0.085–0.316.
+- MOSS-Transcribe-Diarize local: WER stress10 **21.8%** (text), DER stress10 9.9%, complex_stress 6.0%. MOSS là end-to-end SA-ASR; ASR text kém large-v3 nhưng diarization tốt hơn.
 - Silence/noise 10 s: large-v3 VAD trả 0 segment; PhoWhisper/Nemotron 3.5 chưa hoàn tất trong lần chạy này.
 - Reference stress10 lấy từ script lines, có overlap; WER chỉ dùng so sánh tương đối.
 - Reverb/far-field simulation (echo + low-pass): large-v3 18.1→22.2% (stress10), 29.0→39.7% (noisy); PhoWhisper 29.1→36.8%, 29.8→43.5%; Nemotron 3.5 55.7→50.6%, 33.6→47.3%. Ảnh hưởng acoustic rõ hơn noise đơn thuần.
@@ -200,9 +202,19 @@ Chạy đồng thời Nemotron diar + large-v3 ASR + ResNet34 embedding trên cl
 
 Chi tiết: `benchmark/results/pipeline/gpu_profile.json`.
 
-### 10.5. Trạng thái P2/P3
+### 10.5. MOSS local — P2 result
 
-- **P2 — MOSS**: cache weights hiện là file sparse/incomplete (1.8 GB logical, ~3.5 MB blocks), không load được; cần force-download vào cache mới.
+Sau khi tải lại weights sạch bằng HF token:
+
+- MOSS stress10: 48 segment, **12 speaker** (truth 10), DER **9.9%**, text WER **21.8%**.
+- MOSS complex_stress: 55 segment, 4 speaker (truth 5), DER **6.0%**.
+- Hybrid **MOSS diar + large-v3 ASR + word merge**: DER 8.4% (custom frame), purity 91.9%, word attribution **94.9%** (570 từ).
+- So với pipeline live Nemotron + linker + large-v3: DER 14.8%, word attribution 96.3%.
+- Kết luận: MOSS là ứng viên **offline diarization/SA-ASR** rất mạnh, nhưng over-split 12 speaker và text WER kém large-v3. Cần global identity merge trước khi dùng làm final transcript.
+
+### 10.6. Trạng thái P2/P3
+
+- **P2 — MOSS**: đã force-download bản sạch vào `/mnt/data/models/moss-transcribe-diarize`; benchmark xong (xem 10.5).
 - **P2 — Qwen3-ASR**: chưa có runner/weights xác minh trong môi trường này; chưa benchmark.
 - **P2 — Nemotron-3.5-Transcribe-30B**: bỏ qua trên máy 12 GB; cần GPU 24 GB+ (tốt nhất 48–80 GB) và đúng variant.
 - **P3 — Fine-tune/LoRA**: chưa đủ 10–30 giờ audio thật đã kiểm tra; chưa nên làm.

@@ -19,9 +19,9 @@
 - **Ambiguity-aware word attribution**: 25 entries/233 words ambiguous, 0 unknown; accuracy 96.3%; UI badge.
 - **GPU profile**: peak 4.804 GB / 12 GB, 100% utilization for diar + large-v3 + embedding.
 
-## P2 — partially blocked
+## P2 — MOSS completed, Qwen blocked
 
-- **MOSS-Transcribe-Diarize**: cache is incomplete/sparse (1.8 GB logical but only 3.5 MB blocks); model cannot load. Needs a clean forced download into a fresh cache before benchmarking.
+- **MOSS-Transcribe-Diarize**: clean download completed at `/mnt/data/models/moss-transcribe-diarize`; stress10 DER 9.9%, text WER 21.8%; hybrid with large-v3: DER 8.4%, word attribution 94.9%. Over-splits to 12 speakers on stress10.
 - **Qwen3-ASR**: no verified runner/weights in this environment; not benchmarked.
 - **Nemotron-3.5-Transcribe-30B**: skipped; 12 GB GPU is insufficient.
 

@@ -359,6 +359,26 @@
       "miss_pct": 9.82,
       "fa_pct": 10.22,
       "confusion_pct": 1.16
+    },
+    {
+      "model": "moss_local",
+      "clip": "stress10",
+      "ref_speakers": 10,
+      "pred_speakers": 12,
+      "der_pct": 9.9,
+      "miss_pct": 5.62,
+      "fa_pct": 0.28,
+      "confusion_pct": 4.0
+    },
+    {
+      "model": "moss_local",
+      "clip": "complex_stress",
+      "ref_speakers": 5,
+      "pred_speakers": 4,
+      "der_pct": 6.01,
+      "miss_pct": 1.68,
+      "fa_pct": 0.0,
+      "confusion_pct": 4.33
     }
   ],
   "summary": {
@@ -401,6 +421,14 @@
       "miss_pct": 10.97,
       "fa_pct": 9.55,
       "confusion_pct": 2.68
+    },
+    "moss_local": {
+      "weighted_der_pct": 8.14,
+      "macro_der_pct": 7.96,
+      "clips": 2,
+      "miss_pct": 3.84,
+      "fa_pct": 0.15,
+      "confusion_pct": 4.15
     }
   }
 }

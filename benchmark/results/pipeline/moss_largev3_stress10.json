@@ -1,0 +1,9 @@
+{
+  "diar_segments": 48,
+  "pred_speakers": 12,
+  "der": 8.4,
+  "purity": 91.9,
+  "word_attribution": 94.9,
+  "words_checked": 570,
+  "asr_segments": 54
+}

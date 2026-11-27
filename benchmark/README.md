@@ -14,10 +14,13 @@ Bộ benchmark khó cho pipeline meeting-note tiếng Việt, chạy trên dữ 
 - `scripts/long_meeting.py` — pipeline trên meeting 20 phút.
 - `scripts/eval_entities.py` — entity/action-item recall từ ASR text.
 - `scripts/profile_gpu.py` — peak VRAM/GPU utilization khi chạy đồng thời.
+- `scripts/run_moss.py` — MOSS-Transcribe-Diarize local (2 hard clip).
+- `scripts/moss_pipeline.py` — MOSS diarization + large-v3 ASR hybrid.
 - `results/diarization/` — RTTM, timing, `der.json`.
 - `results/asr/` — `asr.json`, output Nemotron.
 - `results/pipeline/` — kết quả stress 10 speaker.
 - `results/asr/reverb.json` — kết quả ASR reverb/far-field.
+- `results/diarization/moss_local/` — MOSS local RTTM/text.
 - `REPORT.md` — kết quả và khuyến nghị.
 
 ## Chạy lại

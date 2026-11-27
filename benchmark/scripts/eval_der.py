@@ -21,7 +21,7 @@ REFS={
  'vi_4spk_noisy_reverb':REFROOT/'acoustic/vi_4spk_noisy_reverb.rttm',
 }
 DURATION={'vi_94':94.1,'vi_3spk_90':48.3,'vi_4spk_noisy_90':38.9,'vi_4spk_fast_70':18.0,'stress10':206.3,'complex_stress':192.8,'ES2011a_300':300.0,'ES2011b_300':300.0,'stress10_reverb':206.3,'vi_4spk_noisy_reverb':38.9}
-MODELS=['nemotron','diarizen_meeting','diarizen_large','sortformer','moss']
+MODELS=['nemotron','diarizen_meeting','diarizen_large','sortformer','moss','moss_local']
 
 def load(path):
     ann=Annotation(uri='x')
