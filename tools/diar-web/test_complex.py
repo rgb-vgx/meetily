@@ -256,7 +256,7 @@ def word_attribution(truth: list[tuple[str, float, float]], merged: list[dict]) 
     }
 
 
-async def link(diar: list[dict], audio: np.ndarray) -> list[dict]:
+async def link(diar: list[dict], audio: np.ndarray, return_linker: bool = False):
     ring = AudioRing(max_seconds=600)
     ring.append(audio)
     client = EmbeddingClient(
@@ -269,7 +269,8 @@ async def link(diar: list[dict], audio: np.ndarray) -> list[dict]:
         raise RuntimeError("embedding helper failed")
     try:
         linker = SpeakerLinker(client.embed, LinkerConfig(stable_lag_s=1.5))
-        return await linker.label(diar, ring, final=True)
+        result = await linker.label(diar, ring, final=True)
+        return (result, linker) if return_linker else result
     finally:
         await client.close()
 

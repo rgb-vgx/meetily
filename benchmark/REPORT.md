@@ -222,7 +222,18 @@ Sau khi tải lại weights sạch bằng HF token:
 - Cả hai load bằng transformers backend, RTF ~0.05–0.08 trên 12 GB GPU; không có speaker attribution, cần ghép diarization/linker.
 - Kết luận: Qwen 1.7B đáng thử cho **clean/offline**, nhưng chưa thay large-v3 cho meeting overlap/noise. Cần test trên gold set thật.
 
-### 10.7. Trạng thái P2/P3
+### 10.7. Global re-clustering experiment (long20)
+
+Thử offline k-means toàn meeting với k=10 (oracle) trên long20:
+
+- Linked identities: 10/10
+- DER: **43.7%** (baseline 26.3%)
+- Purity: 84.5%
+- Word attribution: **64.9%** (baseline 84.2%)
+
+Kết luận: k-means thuần không đủ; cần prototype/cannot-link/quality filtering như ChatGPT đề xuất. Không đưa thí nghiệm này vào production. File: `benchmark/results/pipeline/long20_global.json`.
+
+### 10.8. Trạng thái P2/P3
 
 - **P2 — MOSS**: đã force-download bản sạch vào `/mnt/data/models/moss-transcribe-diarize`; benchmark xong (xem 10.5).
 - **P2 — Qwen3-ASR**: đã benchmark 0.6B/1.7B; 1.7B clean 13.1%, stress10 28.1%; không thay large-v3 cho meeting phức tạp.
@@ -233,7 +244,7 @@ Sau khi tải lại weights sạch bằng HF token:
 
 1. **P0**: xây gold set thật + annotation entity/action; cross-session enrollment với 2–3 mẫu/người.
 2. **P1**: thêm global speaker resolution cho meeting dài; giữ live linker nhưng tái clustering/relabel offline.
-3. **P1**: đã đo GPU contention sơ bộ: peak 4.8 GB/12 GB, utilization 100%; cần đo thêm multi-session/P95 latency.
+3. **P1**: đã đo GPU contention sơ bộ: peak 4.8 GB/12 GB, utilization 100%; cần đo thêm multi-session/P95 latency. Global re-clustering naive k-means thất bại; cần prototype/cannot-link.
 4. **P2**: chỉ thử Qwen/MOSS sau khi có weights/endpoint và gold set; không đổi model chỉ vì benchmark TTS.
 5. **P3**: fine-tune chỉ sau khi có dữ liệu thật đủ lớn và lỗi lặp lại.
 

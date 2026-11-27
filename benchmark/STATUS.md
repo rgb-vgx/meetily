@@ -18,6 +18,7 @@
 - **Reverb/far-field simulation**: Nemotron DER 21.38% over 9 clips; large-v3 WER 18.1→22.2% (stress10), 29.0→39.7% (noisy).
 - **Ambiguity-aware word attribution**: 25 entries/233 words ambiguous, 0 unknown; accuracy 96.3%; UI badge.
 - **GPU profile**: peak 4.804 GB / 12 GB, 100% utilization for diar + large-v3 + embedding.
+- **Global re-clustering experiment**: naive k-means k=10 worsened long20 (DER 43.7%, attribution 64.9%); not production-ready. Need prototype/cannot-link/quality filtering.
 
 ## P2 — MOSS completed, Qwen blocked
 
