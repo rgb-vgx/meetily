@@ -14,7 +14,7 @@ WEB = Path(__file__).resolve().parent
 sys.path.insert(0, str(WEB))
 
 from audio_ring import AudioRing  # noqa: E402
-from server import _transcript_text, merge_speakers  # noqa: E402
+from server import _transcript_text, build_session_prompt, merge_speakers  # noqa: E402
 from enrollment import EnrollmentStore  # noqa: E402
 from glossary import Glossary  # noqa: E402
 from speaker_linker import LinkerConfig, SpeakerLinker  # noqa: E402
@@ -217,6 +217,16 @@ class RecorderTests(unittest.TestCase):
                 self.assertEqual(handle.getframerate(), 16000)
                 self.assertEqual(handle.getnchannels(), 1)
                 self.assertEqual(handle.getnframes(), 16000)
+
+
+class PromptTests(unittest.TestCase):
+    def test_includes_meeting_context(self):
+        prompt = build_session_prompt("dự án Alpha, chị Lan phụ trách QA")
+        self.assertIn("Cuộc họp: dự án Alpha, chị Lan phụ trách QA.", prompt)
+
+    def test_empty_context_stays_clean(self):
+        prompt = build_session_prompt("   ")
+        self.assertNotIn("Cuộc họp:", prompt)
 
 
 class LinkerTests(unittest.TestCase):

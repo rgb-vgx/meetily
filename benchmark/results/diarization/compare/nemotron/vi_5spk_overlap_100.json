@@ -1,0 +1,7 @@
+{
+  "model": "nemotron",
+  "clip": "vi_5spk_overlap_100",
+  "duration_s": 38.57,
+  "speakers": 5,
+  "wall_s": 1.01
+}

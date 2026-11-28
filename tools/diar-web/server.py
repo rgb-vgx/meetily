@@ -16,10 +16,12 @@ import json
 import mimetypes
 import os
 import ssl
+import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+import wave
 from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -86,6 +88,95 @@ SPEAKER_MODEL = os.environ.get(
 )
 SPEAKER_DEVICE = os.environ.get("SPEAKER_DEVICE", "cpu")
 SPEAKER_BACKEND = os.environ.get("SPEAKER_BACKEND", "auto")
+
+
+def _default_diarizen_python() -> str:
+    explicit = os.environ.get("DIARIZEN_PYTHON")
+    if explicit:
+        return explicit
+    for candidate in (
+        Path.home() / ".local/share/diarizen-venv/bin/python",
+        Path("/tmp/diarizen-venv/bin/python"),
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return ""
+
+
+DIARIZEN_PYTHON = _default_diarizen_python()
+PYANNOTE_DIARIZATION_SCRIPT = str(ROOT / "diarize_pyannote.py")
+DIARIZEN_SCRIPT = str(ROOT / "diarize_diarizen.py")
+PYANNOTE_DIARIZATION_MODEL = os.environ.get(
+    "PYANNOTE_DIARIZATION_MODEL", "pyannote/speaker-diarization-3.1"
+)
+DIARIZEN_MODEL = os.environ.get("DIARIZEN_MODEL", "BUT-FIT/diarizen-meeting-base")
+HF_CACHE = Path(os.environ.get("HF_HOME", Path.home() / ".cache/huggingface")) / "hub"
+DIARIZE_MODEL_TIMEOUT_S = int(os.environ.get("DIARIZE_MODEL_TIMEOUT_S", "1800"))
+
+DIARIZE_MODELS = (
+    {
+        "id": "nemotron",
+        "label": "Nemotron 3 Diarization",
+        "note": "streaming, tối đa 8 speaker slot",
+    },
+    {
+        "id": "pyannote",
+        "label": "pyannote speaker-diarization-3.1",
+        "note": "pipeline chuẩn pyannote.audio",
+    },
+    {
+        "id": "diarizen",
+        "label": "DiariZen (BUT-FIT meeting-base)",
+        "note": "chậm hơn, nặng GPU",
+    },
+)
+
+
+def _hf_model_cached(model_id: str) -> bool:
+    return (HF_CACHE / ("models--" + model_id.replace("/", "--"))).is_dir()
+
+
+def _hf_token_present() -> bool:
+    return bool(os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_TOKEN"))
+
+
+def diarize_model_catalog():
+    catalog = []
+    for entry in DIARIZE_MODELS:
+        available = True
+        reason = ""
+        if entry["id"] == "nemotron":
+            if not Path(DIAR_BIN).is_file():
+                available, reason = False, "thiếu nemo-diar-helper"
+            elif not Path(DIAR_MODEL).is_file():
+                available, reason = False, "thiếu model GGUF"
+        elif entry["id"] == "pyannote":
+            if not Path(SPEAKER_PYTHON).is_file() or not Path(
+                PYANNOTE_DIARIZATION_SCRIPT
+            ).is_file():
+                available, reason = False, "thiếu venv pyannote.audio"
+            elif not _hf_model_cached(PYANNOTE_DIARIZATION_MODEL) and not _hf_token_present():
+                available, reason = False, "cần HF_TOKEN (model gated) hoặc model đã cache"
+        elif entry["id"] == "diarizen":
+            if not DIARIZEN_PYTHON or not Path(DIARIZEN_PYTHON).is_file():
+                available, reason = False, "thiếu venv diarizen"
+            elif not Path(DIARIZEN_SCRIPT).is_file():
+                available, reason = False, "thiếu script diarizen"
+        catalog.append({**entry, "available": available, "reason": reason})
+    return catalog
+
+
+def diarize_models_response():
+    body = json.dumps({"models": diarize_model_catalog()}).encode()
+    return (
+        HTTPStatus.OK,
+        [
+            ("Content-Type", "application/json"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-store"),
+        ],
+        body,
+    )
 SUMMARY_INCLUDE_LOW_CONF = os.environ.get("SUMMARY_INCLUDE_LOW_CONF", "0").lower() in (
     "1",
     "true",
@@ -118,6 +209,23 @@ ENROLLMENTS_FILE = os.environ.get(
 ENROLL_THRESHOLD = float(os.environ.get("ENROLL_THRESHOLD", "0.50"))
 ENROLL_MARGIN = float(os.environ.get("ENROLL_MARGIN", "0.08"))
 ENROLLMENTS = EnrollmentStore(ENROLLMENTS_FILE)
+
+
+def build_session_prompt(context: str) -> str:
+    """Prompt Whisper with the meeting topic and enrolled participant names."""
+    parts = []
+    context = (context or "").strip()
+    if context:
+        parts.append(f"Cuộc họp: {context}.")
+    names = sorted(ENROLLMENTS.speakers)
+    if names:
+        parts.append("Người tham gia: " + ", ".join(names) + ".")
+    return " ".join(parts).strip()
+
+
+def session_hotwords() -> str:
+    names = sorted(ENROLLMENTS.speakers)
+    return " ".join(part for part in (GLOSSARY.hotwords, " ".join(names)) if part)
 AUTO_SUMMARY_AFTER_STOP = os.environ.get("AUTO_SUMMARY_AFTER_STOP", "1").lower() not in (
     "0",
     "false",
@@ -142,6 +250,98 @@ SUMMARY_SYSTEM_PROMPT = (
 )
 TLS_CERT = os.environ.get("DIAR_TLS_CERT", "")
 TLS_KEY = os.environ.get("DIAR_TLS_KEY", "")
+
+# Ready-made clips for the Diarization check page. Paths are relative to
+# DIAR_DEMO_DIR and the reference RTTM is only used to report the true speaker
+# count; nothing is uploaded anywhere.
+DEMO_DIR = Path(os.environ.get("DIAR_DEMO_DIR", str(REPO / "test" / "synthetic")))
+DEMO_CLIPS = (
+    ("vi_2spk_60", "2 người · hội thoại ngắn",
+     "diar-bench/clips/vi_2spk_60.wav", "diar-bench/clips/vi_2spk_60.rttm"),
+    ("vi_3spk_90", "3 người · hội thoại",
+     "diar-bench/clips/vi_3spk_90.wav", "diar-bench/clips/vi_3spk_90.rttm"),
+    ("vi_4spk_fast_70", "4 người · chuyển lượt nhanh",
+     "diar-bench/clips/vi_4spk_fast_70.wav", "diar-bench/clips/vi_4spk_fast_70.rttm"),
+    ("vi_4spk_noisy_90", "4 người · có nhiễu",
+     "diar-bench/clips/vi_4spk_noisy_90.wav", "diar-bench/clips/vi_4spk_noisy_90.rttm"),
+    ("vi_5spk_overlap_100", "5 người · nói chồng tiếng",
+     "diar-bench/clips/vi_5spk_overlap_100.wav", "diar-bench/clips/vi_5spk_overlap_100.rttm"),
+    ("vi_94", "5 người · clip 94 giây",
+     "diar-bench/clips/vi_94.wav", "diar-bench/clips/vi_94.rttm"),
+    ("stress10", "10 người · stress test",
+     "diar-bench/clips/stress10.wav", "diar-bench/clips/stress10.rttm"),
+    ("ES2011a_300", "AMI meeting tiếng Anh · 4 người",
+     "diar-bench/clips/ES2011a_300.wav", "diar-bench/clips/ES2011a_300.rttm"),
+)
+
+
+def _clip_duration(path: Path) -> float:
+    try:
+        with wave.open(str(path)) as handle:
+            return handle.getnframes() / handle.getframerate()
+    except (wave.Error, OSError):
+        return 0.0
+
+
+def _clip_speakers(path: Path) -> int:
+    try:
+        labels = {
+            line.split()[7]
+            for line in path.read_text().splitlines()
+            if line.startswith("SPEAKER") and len(line.split()) >= 8
+        }
+        return len(labels)
+    except OSError:
+        return 0
+
+
+def demo_clip_catalog():
+    catalog = []
+    for clip_id, label, audio_rel, rttm_rel in DEMO_CLIPS:
+        audio = DEMO_DIR / audio_rel
+        if not audio.is_file():
+            continue
+        catalog.append(
+            {
+                "id": clip_id,
+                "label": label,
+                "duration_s": round(_clip_duration(audio), 1),
+                "speakers": _clip_speakers(DEMO_DIR / rttm_rel),
+                "size_bytes": audio.stat().st_size,
+            }
+        )
+    return catalog
+
+
+def demo_response(path: str):
+    if path == "/demo/clips":
+        body = json.dumps({"clips": demo_clip_catalog()}).encode()
+        return (
+            HTTPStatus.OK,
+            [
+                ("Content-Type", "application/json"),
+                ("Content-Length", str(len(body))),
+                ("Cache-Control", "no-store"),
+            ],
+            body,
+        )
+    clip_id = path.rsplit("/", 1)[-1]
+    for entry in DEMO_CLIPS:
+        if entry[0] != clip_id:
+            continue
+        audio = DEMO_DIR / entry[2]
+        if audio.is_file():
+            body = audio.read_bytes()
+            return (
+                HTTPStatus.OK,
+                [
+                    ("Content-Type", "audio/wav"),
+                    ("Content-Length", str(len(body))),
+                    ("Cache-Control", "no-store"),
+                ],
+                body,
+            )
+    return (HTTPStatus.NOT_FOUND, [("Content-Type", "text/plain")], b"unknown demo clip")
 
 
 def static_response(rel_path: str):
@@ -169,9 +369,16 @@ def static_response(rel_path: str):
 
 async def process_request(path, request_headers):
     parsed = urlparse(path)
-    if parsed.path in ("/ws", "/enroll"):
+    if (
+        parsed.path in ("/ws", "/enroll", "/diarize", "/diarize/models")
+        or parsed.path.startswith("/demo/")
+    ):
         if TOKEN and parse_qs(parsed.query).get("token", [""])[0] != TOKEN:
             return (HTTPStatus.FORBIDDEN, [("Content-Type", "text/plain")], b"invalid token")
+        if parsed.path.startswith("/demo/"):
+            return demo_response(parsed.path)
+        if parsed.path == "/diarize/models":
+            return diarize_models_response()
         return None
     return static_response(parsed.path)
 
@@ -604,7 +811,7 @@ async def terminate_helper(proc):
             proc.kill()
 
 
-async def refine_session(ws, state, audio_path, language):
+async def refine_session(ws, state, audio_path, language, prompt=""):
     """Run a slower offline ASR pass on the recorded audio."""
     if not OFFLINE_REFINE or audio_path is None or not Path(audio_path).is_file():
         return
@@ -642,6 +849,10 @@ async def refine_session(ws, state, audio_path, language):
         OFFLINE_DEVICE,
         "--compute",
         OFFLINE_COMPUTE,
+        "--prompt",
+        prompt or "",
+        "--hotwords",
+        session_hotwords(),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -851,10 +1062,144 @@ async def enroll_handler(ws):
             await client.close()
 
 
+def _write_temp_wav(audio: np.ndarray) -> str:
+    import tempfile
+
+    fd, path = tempfile.mkstemp(prefix="diarize-", suffix=".wav")
+    os.close(fd)
+    clipped = np.clip(np.nan_to_num(audio, nan=0.0, posinf=0.0, neginf=0.0), -1.0, 1.0)
+    with wave.open(path, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16000)
+        handle.writeframes((clipped * 32767).astype("<i2").tobytes())
+    return path
+
+
+def _run_script_diarizer(model_id: str, python: str, script: str, audio: np.ndarray) -> dict:
+    path = _write_temp_wav(audio)
+    try:
+        proc = subprocess.run(
+            [python, script, "--audio", path],
+            capture_output=True,
+            timeout=DIARIZE_MODEL_TIMEOUT_S,
+        )
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+    payload = None
+    for line in proc.stdout.decode("utf-8", "replace").splitlines():
+        if not line.startswith("RESULT "):
+            continue
+        try:
+            payload = json.loads(line[len("RESULT "):])
+        except json.JSONDecodeError:
+            payload = None
+    if payload is None:
+        detail = proc.stderr.decode("utf-8", "replace") or proc.stdout.decode("utf-8", "replace")
+        raise RuntimeError(detail[-600:] or f"{model_id} returned no result")
+    return payload
+
+
+def run_diarization(audio: np.ndarray, model: str = "nemotron") -> dict:
+    segments = None
+    if model == "nemotron":
+        env = dict(os.environ)
+        if DIAR_LD_LIBRARY_PATH:
+            env["LD_LIBRARY_PATH"] = DIAR_LD_LIBRARY_PATH
+        proc = subprocess.run(
+            [DIAR_BIN, "--model", DIAR_MODEL, "--gpu", GPU],
+            input=audio.astype("<f4").tobytes(),
+            capture_output=True,
+            env=env,
+            timeout=600,
+        )
+        for raw in proc.stdout.decode("utf-8", "replace").splitlines():
+            try:
+                message = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if message.get("type") == "diar" and isinstance(message.get("segments"), list):
+                segments = message["segments"]
+        if segments is None:
+            raise RuntimeError(proc.stderr.decode("utf-8", "replace")[-500:])
+    elif model == "pyannote":
+        payload = _run_script_diarizer(
+            model, SPEAKER_PYTHON, PYANNOTE_DIARIZATION_SCRIPT, audio
+        )
+        segments = payload.get("segments", [])
+    elif model == "diarizen":
+        if not DIARIZEN_PYTHON:
+            raise RuntimeError("diarizen venv not found; set DIARIZEN_PYTHON")
+        payload = _run_script_diarizer(model, DIARIZEN_PYTHON, DIARIZEN_SCRIPT, audio)
+        segments = payload.get("segments", [])
+    else:
+        raise RuntimeError(f"unknown diarization model: {model}")
+
+    label = next(
+        (entry["label"] for entry in DIARIZE_MODELS if entry["id"] == model), model
+    )
+    return {
+        "type": "diarization",
+        "model": model,
+        "model_label": label,
+        "duration_s": round(float(audio.size) / 16000, 2),
+        "segments": segments,
+        "speakers": len({s.get("speaker") for s in segments if s.get("speaker") is not None}),
+    }
+
+
+async def diarize_handler(ws):
+    """Offline diarization for the Diarization check page."""
+    audio = np.zeros(0, dtype=np.float32)
+    model = "nemotron"
+    try:
+        async for message in ws:
+            if isinstance(message, (bytes, bytearray, memoryview)):
+                frames = np.frombuffer(bytes(message), dtype="<f4").astype(np.float32)
+                frames = np.nan_to_num(frames, nan=0.0, posinf=0.0, neginf=0.0)
+                audio = np.concatenate([audio, frames])[-int(600 * 16000):]
+                continue
+            try:
+                control = json.loads(message)
+            except json.JSONDecodeError:
+                continue
+            if control.get("type") == "start":
+                audio = np.zeros(0, dtype=np.float32)
+                requested = str(control.get("model") or "nemotron")
+                known = {entry["id"] for entry in DIARIZE_MODELS}
+                if requested not in known:
+                    await send(ws, {"type": "error", "component": "diarization",
+                                    "message": f"unknown model: {requested}"})
+                    continue
+                model = requested
+                await send(ws, {"type": "status", "stage": "processing", "model": model})
+            elif control.get("type") == "stop":
+                if audio.size < int(0.5 * 16000):
+                    await send(ws, {"type": "error", "component": "diarization",
+                                    "message": "need at least 0.5 s audio"})
+                    continue
+                await send(ws, {"type": "status", "stage": "processing", "model": model})
+                try:
+                    result = await asyncio.to_thread(run_diarization, audio, model)
+                    await send(ws, result)
+                except Exception as error:  # noqa: BLE001
+                    await send(ws, {"type": "error", "component": "diarization",
+                                    "model": model, "message": str(error)})
+    except (ConnectionClosed, asyncio.TimeoutError):
+        pass
+
+
 async def handler(ws, path=None):
     path = path or getattr(ws, "path", "/ws")
     if path.startswith("/enroll"):
         await enroll_handler(ws)
+        return
+    if path.startswith("/diarize"):
+        await diarize_handler(ws)
         return
 
     state = {"diar": [], "asr": [], "refined": []}
@@ -876,6 +1221,8 @@ async def handler(ws, path=None):
         first = await asyncio.wait_for(ws.recv(), timeout=30)
         config = json.loads(first) if isinstance(first, str) else {}
         language = str(config.get("language") or "auto").strip() or "auto"
+        session_context = str(config.get("context") or "").strip()
+        session_prompt = build_session_prompt(session_context)
 
         await send(ws, {"type": "status", "stage": "starting"})
 
@@ -927,8 +1274,11 @@ async def handler(ws, path=None):
 
         if Path(WHISPER_BIN).exists():
             whisper_env = dict(os.environ)
-            if GLOSSARY.hotwords and not whisper_env.get("FW_HOTWORDS"):
-                whisper_env["FW_HOTWORDS"] = GLOSSARY.hotwords
+            hotwords = session_hotwords()
+            if hotwords and not whisper_env.get("FW_HOTWORDS"):
+                whisper_env["FW_HOTWORDS"] = hotwords
+            if session_prompt and not whisper_env.get("FW_PROMPT"):
+                whisper_env["FW_PROMPT"] = session_prompt
             whisper = await asyncio.create_subprocess_exec(
                 WHISPER_BIN,
                 "--model",
@@ -1126,7 +1476,7 @@ async def handler(ws, path=None):
             and recorder.samples >= 16000
         ):
             try:
-                await refine_session(ws, state, recording_path, language)
+                await refine_session(ws, state, recording_path, language, session_prompt)
             except Exception as error:  # noqa: BLE001 - refinement is optional
                 print(f"[offline] refinement failed: {error}", flush=True)
                 await send(
@@ -1171,7 +1521,7 @@ async def main():
         PORT,
         ssl=ssl_context,
         process_request=process_request,
-        max_size=8 * 1024 * 1024,
+        max_size=64 * 1024 * 1024,
         ping_interval=20,
         ping_timeout=20,
     ):

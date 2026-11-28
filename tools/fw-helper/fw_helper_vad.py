@@ -32,6 +32,19 @@ WINDOW_GAP = int(float(os.environ.get("FW_WINDOW_GAP_SECONDS", "1.2")) * SR)
 # Fixed-window mode: transcribe 15 s windows (desktop-app-like context) instead
 # of isolated VAD utterances. Set FW_WINDOW_MODE=0 to use VAD groups.
 WINDOW_MODE = os.environ.get("FW_WINDOW_MODE", "1").lower() not in ("0", "false", "no")
+# Cut long windows at the quietest point instead of blindly at WINDOW_MAX, so
+# words are not sliced in half. Search only in the last few seconds and never
+# return a window shorter than WINDOW_MIN.
+# Cut long windows at a real silence instead of blindly at WINDOW_MAX. Off by
+# default: on the 48 s reference clip it split one word pair and cost 0.6 pp
+# WER, so enable with FW_WINDOW_CUT=1 only after measuring your own data.
+WINDOW_CUT = os.environ.get("FW_WINDOW_CUT", "0").lower() not in ("0", "false", "no")
+WINDOW_MIN = int(float(os.environ.get("FW_WINDOW_MIN_SECONDS", "8")) * SR)
+WINDOW_CUT_SEARCH = int(float(os.environ.get("FW_WINDOW_CUT_SEARCH_SECONDS", "4")) * SR)
+WINDOW_CUT_FRAME = int(0.16 * SR)
+# Carry the tail of the previous window as a prompt: Whisper keeps cross-window
+# context without condition_on_previous_text looping on itself.
+CONTEXT_TAIL_CHARS = int(os.environ.get("FW_CONTEXT_TAIL_CHARS", "120"))
 MODEL_ID = os.environ.get("FW_MODEL", "kiendt/PhoWhisper-large-ct2")
 DEVICE = os.environ.get("FW_DEVICE", "cuda")
 COMPUTE = os.environ.get("FW_COMPUTE", "float16")
@@ -137,6 +150,39 @@ def normalize_level(samples: np.ndarray) -> np.ndarray:
     return (samples * gain).astype(np.float32)
 
 
+def find_cut_point(samples: np.ndarray, limit: int) -> int:
+    """Pick a window end at a real silence near ``limit``, not mid-word.
+
+    Only move the boundary when the quietest frame is genuinely silent
+    relative to the surrounding speech; otherwise keep the fixed window so
+    Whisper gets the full 20 s of context.
+    """
+    if not WINDOW_CUT or limit <= WINDOW_MIN:
+        return limit
+    search_start = max(WINDOW_MIN, limit - WINDOW_CUT_SEARCH)
+    last_start = max(search_start, limit - WINDOW_CUT_FRAME)
+    step = max(1, WINDOW_CUT_FRAME // 2)
+    best_end = limit
+    best_energy = None
+    energies = []
+    for start in range(search_start, last_start + 1, step):
+        frame = samples[start:start + WINDOW_CUT_FRAME]
+        if frame.size == 0:
+            break
+        energy = float(np.mean(np.square(frame, dtype=np.float64)))
+        energies.append(energy)
+        if best_energy is None or energy < best_energy:
+            best_energy = energy
+            best_end = start + WINDOW_CUT_FRAME // 2
+    if best_energy is None or not energies:
+        return limit
+    mean_energy = float(np.mean(energies))
+    if best_energy > 0.002 or best_energy > 0.2 * mean_energy:
+        # No clear silence in the search range; keep the full window.
+        return limit
+    return min(limit, max(WINDOW_MIN, best_end))
+
+
 def emit(payload):
     print(json.dumps(payload, ensure_ascii=False), flush=True)
 
@@ -163,9 +209,15 @@ def main():
     since_vad = 0
     next_id = 0
     recent_texts = deque(maxlen=6)
+    prev_tail = ""
+
+    def build_prompt():
+        parts = [part for part in (INITIAL_PROMPT, prev_tail) if part]
+        text = " ".join(parts).strip()
+        return text or None
 
     def transcribe(samples, start_sample):
-        nonlocal next_id
+        nonlocal next_id, prev_tail
         samples = normalize_level(samples)
         if len(samples) < SR:
             samples = np.pad(samples, (0, SR - len(samples)))
@@ -175,7 +227,7 @@ def main():
                 language=language,
                 vad_filter=True,
                 beam_size=5,
-                initial_prompt=INITIAL_PROMPT or None,
+                initial_prompt=build_prompt(),
                 hotwords=HOTWORDS or None,
                 condition_on_previous_text=False,
                 word_timestamps=True,
@@ -188,6 +240,7 @@ def main():
             emit({"type": "error", "message": f"whisper failed: {error}"})
             return
         base = start_sample / SR
+        accepted_texts = []
         for segment in segments:
             text = segment.text.strip()
             if not text or is_bad_text(text):
@@ -243,6 +296,9 @@ def main():
                     "low_confidence": low_confidence,
                 }
             )
+            accepted_texts.append(text)
+        if accepted_texts:
+            prev_tail = " ".join(accepted_texts)[-CONTEXT_TAIL_CHARS:].strip()
 
     def process(final=False):
         nonlocal processed_end, audio, buffer_start
@@ -254,7 +310,10 @@ def main():
         # Fixed windows give Whisper enough context; do not split at every
         # 700 ms silence. VAD still runs inside model.transcribe().
         while len(audio) - FINALIZE_MARGIN >= WINDOW_MAX or (final and len(audio) >= int(0.5 * SR)):
-            size = WINDOW_MAX if len(audio) - FINALIZE_MARGIN >= WINDOW_MAX else len(audio)
+            if len(audio) - FINALIZE_MARGIN >= WINDOW_MAX:
+                size = find_cut_point(audio, WINDOW_MAX)
+            else:
+                size = len(audio)
             transcribe(audio[:size], buffer_start)
             processed_end = buffer_start + size
             audio = audio[size:]

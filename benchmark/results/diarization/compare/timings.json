@@ -1,0 +1,149 @@
+[
+  {
+    "model": "nemotron",
+    "clip": "vi_3spk_90",
+    "duration_s": 48.3,
+    "speakers": 3,
+    "wall_s": 1.3
+  },
+  {
+    "model": "pyannote",
+    "clip": "vi_3spk_90",
+    "duration_s": 48.3,
+    "speakers": 2,
+    "wall_s": 8.36
+  },
+  {
+    "model": "diarizen",
+    "clip": "vi_3spk_90",
+    "duration_s": 48.3,
+    "speakers": 3,
+    "wall_s": 7.78
+  },
+  {
+    "model": "nemotron",
+    "clip": "vi_4spk_fast_70",
+    "duration_s": 17.96,
+    "speakers": 4,
+    "wall_s": 0.61
+  },
+  {
+    "model": "pyannote",
+    "clip": "vi_4spk_fast_70",
+    "duration_s": 17.96,
+    "speakers": 1,
+    "wall_s": 7.34
+  },
+  {
+    "model": "diarizen",
+    "clip": "vi_4spk_fast_70",
+    "duration_s": 17.96,
+    "speakers": 2,
+    "wall_s": 5.56
+  },
+  {
+    "model": "nemotron",
+    "clip": "vi_4spk_noisy_90",
+    "duration_s": 38.86,
+    "speakers": 3,
+    "wall_s": 1.05
+  },
+  {
+    "model": "pyannote",
+    "clip": "vi_4spk_noisy_90",
+    "duration_s": 38.86,
+    "speakers": 2,
+    "wall_s": 8.1
+  },
+  {
+    "model": "diarizen",
+    "clip": "vi_4spk_noisy_90",
+    "duration_s": 38.86,
+    "speakers": 6,
+    "wall_s": 7.12
+  },
+  {
+    "model": "nemotron",
+    "clip": "vi_5spk_overlap_100",
+    "duration_s": 38.57,
+    "speakers": 5,
+    "wall_s": 1.01
+  },
+  {
+    "model": "pyannote",
+    "clip": "vi_5spk_overlap_100",
+    "duration_s": 38.57,
+    "speakers": 4,
+    "wall_s": 7.92
+  },
+  {
+    "model": "diarizen",
+    "clip": "vi_5spk_overlap_100",
+    "duration_s": 38.57,
+    "speakers": 6,
+    "wall_s": 7.14
+  },
+  {
+    "model": "nemotron",
+    "clip": "vi_94",
+    "duration_s": 94.08,
+    "speakers": 4,
+    "wall_s": 2.09
+  },
+  {
+    "model": "pyannote",
+    "clip": "vi_94",
+    "duration_s": 94.08,
+    "speakers": 5,
+    "wall_s": 9.93
+  },
+  {
+    "model": "diarizen",
+    "clip": "vi_94",
+    "duration_s": 94.08,
+    "speakers": 5,
+    "wall_s": 11.11
+  },
+  {
+    "model": "nemotron",
+    "clip": "stress10",
+    "duration_s": 206.28,
+    "speakers": 8,
+    "wall_s": 4.54
+  },
+  {
+    "model": "pyannote",
+    "clip": "stress10",
+    "duration_s": 206.28,
+    "speakers": 9,
+    "wall_s": 14.09
+  },
+  {
+    "model": "diarizen",
+    "clip": "stress10",
+    "duration_s": 206.28,
+    "speakers": 6,
+    "wall_s": 19.27
+  },
+  {
+    "model": "nemotron",
+    "clip": "ES2011a_300",
+    "duration_s": 300.0,
+    "speakers": 4,
+    "wall_s": 6.58
+  },
+  {
+    "model": "pyannote",
+    "clip": "ES2011a_300",
+    "duration_s": 300.0,
+    "speakers": 2,
+    "wall_s": 17.77
+  },
+  {
+    "model": "diarizen",
+    "clip": "ES2011a_300",
+    "duration_s": 300.0,
+    "speakers": 2,
+    "wall_s": 26.23
+  }
+]

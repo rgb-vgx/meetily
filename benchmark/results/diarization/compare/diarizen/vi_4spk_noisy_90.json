@@ -1,0 +1,7 @@
+{
+  "model": "diarizen",
+  "clip": "vi_4spk_noisy_90",
+  "duration_s": 38.86,
+  "speakers": 6,
+  "wall_s": 7.12
+}

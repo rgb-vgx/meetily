@@ -70,6 +70,7 @@ def main() -> None:
     parser.add_argument("--device", default=os.environ.get("OFFLINE_DEVICE", "cuda"))
     parser.add_argument("--compute", default=os.environ.get("OFFLINE_COMPUTE", "float16"))
     parser.add_argument("--prompt", default="")
+    parser.add_argument("--hotwords", default="")
     args = parser.parse_args()
 
     started = time.time()
@@ -90,6 +91,7 @@ def main() -> None:
         ),
         beam_size=5,
         initial_prompt=args.prompt or None,
+        hotwords=args.hotwords or None,
         condition_on_previous_text=False,
         word_timestamps=True,
         no_speech_threshold=0.6,

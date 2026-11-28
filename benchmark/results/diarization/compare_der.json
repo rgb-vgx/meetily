@@ -1,0 +1,231 @@
+{
+  "rows": [
+    {
+      "model": "nemotron",
+      "clip": "ES2011a_300",
+      "ref_speakers": 4,
+      "pred_speakers": 4,
+      "der_pct": 29.99,
+      "miss_pct": 23.9,
+      "fa_pct": 5.56,
+      "confusion_pct": 0.53
+    },
+    {
+      "model": "nemotron",
+      "clip": "stress10",
+      "ref_speakers": 10,
+      "pred_speakers": 8,
+      "der_pct": 22.91,
+      "miss_pct": 8.93,
+      "fa_pct": 0.14,
+      "confusion_pct": 13.84
+    },
+    {
+      "model": "nemotron",
+      "clip": "vi_3spk_90",
+      "ref_speakers": 3,
+      "pred_speakers": 3,
+      "der_pct": 0.8,
+      "miss_pct": 0.0,
+      "fa_pct": 0.8,
+      "confusion_pct": 0.0
+    },
+    {
+      "model": "nemotron",
+      "clip": "vi_4spk_fast_70",
+      "ref_speakers": 4,
+      "pred_speakers": 4,
+      "der_pct": 20.37,
+      "miss_pct": 15.11,
+      "fa_pct": 5.26,
+      "confusion_pct": 0.0
+    },
+    {
+      "model": "nemotron",
+      "clip": "vi_4spk_noisy_90",
+      "ref_speakers": 4,
+      "pred_speakers": 3,
+      "der_pct": 38.98,
+      "miss_pct": 29.52,
+      "fa_pct": 1.96,
+      "confusion_pct": 7.5
+    },
+    {
+      "model": "nemotron",
+      "clip": "vi_5spk_overlap_100",
+      "ref_speakers": 5,
+      "pred_speakers": 5,
+      "der_pct": 2.41,
+      "miss_pct": 0.98,
+      "fa_pct": 1.43,
+      "confusion_pct": 0.0
+    },
+    {
+      "model": "nemotron",
+      "clip": "vi_94",
+      "ref_speakers": 5,
+      "pred_speakers": 4,
+      "der_pct": 23.63,
+      "miss_pct": 11.3,
+      "fa_pct": 0.0,
+      "confusion_pct": 12.33
+    },
+    {
+      "model": "pyannote",
+      "clip": "ES2011a_300",
+      "ref_speakers": 4,
+      "pred_speakers": 2,
+      "der_pct": 28.06,
+      "miss_pct": 8.31,
+      "fa_pct": 6.69,
+      "confusion_pct": 13.06
+    },
+    {
+      "model": "pyannote",
+      "clip": "stress10",
+      "ref_speakers": 10,
+      "pred_speakers": 9,
+      "der_pct": 36.18,
+      "miss_pct": 6.73,
+      "fa_pct": 0.0,
+      "confusion_pct": 29.46
+    },
+    {
+      "model": "pyannote",
+      "clip": "vi_3spk_90",
+      "ref_speakers": 3,
+      "pred_speakers": 2,
+      "der_pct": 32.57,
+      "miss_pct": 5.78,
+      "fa_pct": 0.0,
+      "confusion_pct": 26.79
+    },
+    {
+      "model": "pyannote",
+      "clip": "vi_4spk_fast_70",
+      "ref_speakers": 4,
+      "pred_speakers": 1,
+      "der_pct": 68.9,
+      "miss_pct": 13.24,
+      "fa_pct": 0.0,
+      "confusion_pct": 55.66
+    },
+    {
+      "model": "pyannote",
+      "clip": "vi_4spk_noisy_90",
+      "ref_speakers": 4,
+      "pred_speakers": 2,
+      "der_pct": 42.37,
+      "miss_pct": 0.79,
+      "fa_pct": 0.0,
+      "confusion_pct": 41.59
+    },
+    {
+      "model": "pyannote",
+      "clip": "vi_5spk_overlap_100",
+      "ref_speakers": 5,
+      "pred_speakers": 4,
+      "der_pct": 36.91,
+      "miss_pct": 3.63,
+      "fa_pct": 0.0,
+      "confusion_pct": 33.28
+    },
+    {
+      "model": "pyannote",
+      "clip": "vi_94",
+      "ref_speakers": 5,
+      "pred_speakers": 5,
+      "der_pct": 12.94,
+      "miss_pct": 12.82,
+      "fa_pct": 0.0,
+      "confusion_pct": 0.12
+    },
+    {
+      "model": "diarizen",
+      "clip": "ES2011a_300",
+      "ref_speakers": 4,
+      "pred_speakers": 2,
+      "der_pct": 27.58,
+      "miss_pct": 11.62,
+      "fa_pct": 3.45,
+      "confusion_pct": 12.51
+    },
+    {
+      "model": "diarizen",
+      "clip": "stress10",
+      "ref_speakers": 10,
+      "pred_speakers": 6,
+      "der_pct": 39.52,
+      "miss_pct": 2.15,
+      "fa_pct": 0.27,
+      "confusion_pct": 37.1
+    },
+    {
+      "model": "diarizen",
+      "clip": "vi_3spk_90",
+      "ref_speakers": 3,
+      "pred_speakers": 3,
+      "der_pct": 2.39,
+      "miss_pct": 0.56,
+      "fa_pct": 0.49,
+      "confusion_pct": 1.34
+    },
+    {
+      "model": "diarizen",
+      "clip": "vi_4spk_fast_70",
+      "ref_speakers": 4,
+      "pred_speakers": 2,
+      "der_pct": 44.96,
+      "miss_pct": 11.72,
+      "fa_pct": 1.09,
+      "confusion_pct": 32.14
+    },
+    {
+      "model": "diarizen",
+      "clip": "vi_4spk_noisy_90",
+      "ref_speakers": 4,
+      "pred_speakers": 6,
+      "der_pct": 27.6,
+      "miss_pct": 2.71,
+      "fa_pct": 0.32,
+      "confusion_pct": 24.57
+    },
+    {
+      "model": "diarizen",
+      "clip": "vi_5spk_overlap_100",
+      "ref_speakers": 5,
+      "pred_speakers": 6,
+      "der_pct": 23.49,
+      "miss_pct": 1.78,
+      "fa_pct": 0.59,
+      "confusion_pct": 21.12
+    },
+    {
+      "model": "diarizen",
+      "clip": "vi_94",
+      "ref_speakers": 5,
+      "pred_speakers": 5,
+      "der_pct": 8.62,
+      "miss_pct": 8.19,
+      "fa_pct": 0.43,
+      "confusion_pct": 0.0
+    }
+  ],
+  "summary": {
+    "nemotron": {
+      "weighted_der_pct": 23.26,
+      "macro_der_pct": 19.87,
+      "clips": 7
+    },
+    "pyannote": {
+      "weighted_der_pct": 30.67,
+      "macro_der_pct": 36.85,
+      "clips": 7
+    },
+    "diarizen": {
+      "weighted_der_pct": 26.57,
+      "macro_der_pct": 24.88,
+      "clips": 7
+    }
+  }
+}

@@ -240,6 +240,39 @@ Kết luận: k-means thuần không đủ; cần prototype/cannot-link/quality 
 - **P2 — Nemotron-3.5-Transcribe-30B**: bỏ qua trên máy 12 GB; cần GPU 24 GB+ (tốt nhất 48–80 GB) và đúng variant.
 - **P3 — Fine-tune/LoRA**: chưa đủ 10–30 giờ audio thật đã kiểm tra; chưa nên làm.
 
+### 10.9. So sánh 3 model diarization ngay trên web UI
+
+Trang `/diarization.html` cho chọn model (Nemotron, pyannote 3.1, DiariZen) và chạy trên
+cùng một clip; kết quả được lưu bằng `benchmark/scripts/compare_diarize_models.py` và
+chấm DER bằng `eval_compare_der.py` (collar 0.25 s, overlap được tính).
+
+| Model | Weighted DER | Macro DER | 7 clip |
+|---|---|---|---|
+| Nemotron 3 | **23.26%** | **19.87%** | tốt nhất, mạnh ở clip tiếng Việt ngắn |
+| DiariZen meeting-base | 26.57% | 24.88% | ổn nhưng gộp/over-split theo clip |
+| pyannote 3.1 | 30.67% | 36.85% | under-split mạnh trên clip ngắn, chuyển lượt nhanh |
+
+Thời gian chạy (cùng máy, GPU 12 GB): Nemotron 0.6–6.6 s/clip; pyannote 7.3–17.8 s;
+DiariZen 5.6–26.2 s. Lỗi chính của pyannote/DiariZen là **confusion** (gán nhầm speaker)
+chứ không phải miss detection, tức thiếu bước global resolution phù hợp cho clip ngắn.
+
+### 10.10. Cải tiến ASR live — kết quả đo
+
+Thêm ngữ cảnh cuộc họp (participants/topic) vào `initial_prompt`, nối đuôi câu trước
+(`FW_CONTEXT_TAIL_CHARS=120`), và cắt cửa sổ tại khoảng lặng (`FW_WINDOW_CUT`). Đo WER
+trên `vi_3spk_90` với large-v3:
+
+| Cấu hình | WER |
+|---|---|
+| Baseline (20 s cố định, không prompt) | **10.98%** |
+| Cắt tại khoảng lặng | 11.59% |
+| Prompt ngữ cảnh | 10.98% |
+| Prompt nối đuôi câu trước | 10.98% |
+
+Kết luận: prompt/tail trung tính trên clip này (giữ lại vì giúp tên riêng và mạch hội thoại),
+còn cắt cửa sổ tại khoảng lặng làm giảm 0.6 pp nên **mặc định tắt** (`FW_WINDOW_CUT=0`),
+chỉ bật sau khi đo trên dữ liệu thật.
+
 ## 11. Khuyến nghị cập nhật
 
 1. **P0**: xây gold set thật + annotation entity/action; cross-session enrollment với 2–3 mẫu/người.

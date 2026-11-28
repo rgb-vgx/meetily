@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Diarization check — Meetily</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0f1417; --card:#171e23; --line:#2b353c; --muted:#93a0a8; --accent:#4f8cff; --text:#eef3f6; --warn:#d8b45a; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,sans-serif; }
+    main { max-width:1100px; margin:0 auto; padding:28px 18px 48px; }
+    h1 { font-size:24px; margin:0 0 4px; }
+    .sub { color:var(--muted); font-size:13px; margin-bottom:18px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+    button, select, input[type=number] { background:#222b31; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:9px 14px; font:inherit; cursor:pointer; }
+    button.primary { background:var(--accent); border-color:var(--accent); color:#08111f; font-weight:650; }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    input[type=file] { color:var(--muted); font-size:12px; }
+    .status { color:var(--muted); font-size:13px; }
+    .status.error { color:#ff8c8c; }
+    .timeline { position:relative; margin-top:12px; }
+    .lane { display:flex; align-items:center; gap:8px; margin-bottom:5px; }
+    .lane-label { width:92px; flex:none; font-size:12px; color:var(--muted); text-align:right; }
+    .lane-track { position:relative; flex:1; height:22px; background:#0c1114; border-radius:5px; overflow:hidden; }
+    .block { position:absolute; top:0; height:22px; border-radius:4px; opacity:.85; }
+    .axis { display:flex; justify-content:space-between; color:var(--muted); font-size:11px; margin-left:100px; margin-top:2px; }
+    .segments { max-height:46vh; overflow-y:auto; margin-top:8px; }
+    .segment { display:flex; gap:10px; align-items:center; padding:6px 0; border-bottom:1px solid #20282e; font-size:13px; }
+    .segment:last-child { border-bottom:0; }
+    .time { color:var(--muted); font-variant-numeric:tabular-nums; width:120px; flex:none; }
+    .pred { width:100px; flex:none; font-weight:600; }
+    .seg-text { flex:1; color:var(--muted); }
+    .score { font-size:14px; white-space:pre-wrap; }
+    .empty { color:var(--muted); font-size:13px; padding:8px 0; }
+    a { color:#8ab4ff; }
+    @media (max-width:700px) {
+      .segment { flex-wrap:wrap; }
+      .seg-text { flex-basis:100%; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Diarization check</h1>
+  <div class="sub">
+    Upload một file audio (WAV/MP3) hoặc ghi từ mic, chạy diarization, nghe từng segment và gán speaker thật để chấm accuracy.
+    <a id="back-link" href="/">← về live page</a>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <input id="file" type="file" accept="audio/*">
+      <select id="model" title="Model diarization">
+        <option value="nemotron">Nemotron 3 Diarization</option>
+      </select>
+      <select id="demo" title="Clip demo có sẵn trên máy">
+        <option value="">Demo có sẵn…</option>
+      </select>
+      <button id="run" class="primary">Chạy diarization</button>
+      <label class="status">Số speaker dự kiến:
+        <input id="expected" type="number" min="1" max="20" placeholder="auto" style="width:82px">
+      </label>
+      <button id="score" disabled>Chấm điểm</button>
+    </div>
+    <div id="status" class="status" style="margin-top:8px">Chọn file audio để bắt đầu.</div>
+    <audio id="player" controls style="width:100%; margin-top:12px" hidden></audio>
+  </div>
+
+  <div class="card">
+    <strong>Timeline</strong>
+    <div id="timeline" class="timeline"><div class="empty">Chưa có kết quả.</div></div>
+    <div id="axis" class="axis" hidden><span>00:00</span><span>00:00</span></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <strong>Segments — nghe và gán speaker thật</strong>
+      <span id="summary" class="status"></span>
+    </div>
+    <div id="segments" class="segments"><div class="empty">Chưa có kết quả.</div></div>
+  </div>
+
+  <div class="card" id="score-card" hidden>
+    <strong>Kết quả chấm</strong>
+    <div id="score-result" class="score" style="margin-top:8px"></div>
+  </div>
+</main>
+<script src="diarization.js"></script>
+</body>
+</html>

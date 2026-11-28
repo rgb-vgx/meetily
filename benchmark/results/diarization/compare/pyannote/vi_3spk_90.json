@@ -1,0 +1,7 @@
+{
+  "model": "pyannote",
+  "clip": "vi_3spk_90",
+  "duration_s": 48.3,
+  "speakers": 2,
+  "wall_s": 8.36
+}

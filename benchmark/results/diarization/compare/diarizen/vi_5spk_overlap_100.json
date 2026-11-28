@@ -1,0 +1,7 @@
+{
+  "model": "diarizen",
+  "clip": "vi_5spk_overlap_100",
+  "duration_s": 38.57,
+  "speakers": 6,
+  "wall_s": 7.14
+}

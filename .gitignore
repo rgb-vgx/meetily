@@ -84,3 +84,6 @@ tools/nemo-diar-helper/nemo-diar-helper
 # Python caches
 __pycache__/
 *.pyc
+
+# Local run secrets (HF_TOKEN, OPENCODE_API_KEY, ...)
+running.env

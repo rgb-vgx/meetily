@@ -1,0 +1,7 @@
+{
+  "model": "nemotron",
+  "clip": "ES2011a_300",
+  "duration_s": 300.0,
+  "speakers": 4,
+  "wall_s": 6.58
+}

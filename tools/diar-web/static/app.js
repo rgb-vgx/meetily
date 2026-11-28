@@ -23,6 +23,7 @@ const state = {
   nonFinite: 0,
   demoAsrCount: 0,
   lastAsrAt: 0,
+  browserAudioProcessing: true,
 };
 
 let audioStarted = false;
@@ -302,12 +303,17 @@ function clearDemoTimer() {
   }
 }
 
+function contextValue() {
+  const node = $('context');
+  return node ? node.value.trim() : '';
+}
+
 function connectSocket(language) {
   ws = new WebSocket(wsUrl());
   ws.binaryType = 'arraybuffer';
 
   ws.onopen = () => {
-    ws.send(JSON.stringify({ type: 'config', language }));
+    ws.send(JSON.stringify({ type: 'config', language, context: contextValue() }));
     setStatus('Loading models…');
   };
 
@@ -481,14 +487,18 @@ function finishDemo(statusText) {
   stopDiagnostics();
 }
 
+function audioConstraints() {
+  return {
+    channelCount: 1,
+    echoCancellation: state.browserAudioProcessing,
+    noiseSuppression: state.browserAudioProcessing,
+    autoGainControl: state.browserAudioProcessing,
+  };
+}
+
 async function startAudio() {
   mediaStream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      channelCount: 1,
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-    },
+    audio: audioConstraints(),
   });
 
   const track = mediaStream.getAudioTracks()[0];
@@ -839,14 +849,7 @@ async function recordEnrollment() {
   };
 
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints() });
     context = new AudioContext();
     await context.audioWorklet.addModule('worklet.js');
     if (context.state === 'suspended') await context.resume();
@@ -892,6 +895,11 @@ function refreshEnrollments() {
   socket.onerror = () => setEnrollStatus('Không kết nối được enrollment WebSocket.', true);
 }
 
+$('browser-audio').addEventListener('change', (event) => {
+  state.browserAudioProcessing = Boolean(event.target.checked);
+  setStatus(event.target.checked ? 'Browser audio processing: ON (restart mic)' : 'Browser audio processing: OFF (restart mic)');
+});
+state.browserAudioProcessing = $('browser-audio').checked;
 $('enroll-submit').addEventListener('click', () => { void enrollSpeaker(); });
 $('enroll-record').addEventListener('click', () => { void recordEnrollment(); });
 $('enroll-refresh').addEventListener('click', refreshEnrollments);
@@ -899,6 +907,16 @@ $('enroll-refresh').addEventListener('click', refreshEnrollments);
 if (window.location.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
   $('cert-banner').hidden = false;
 }
+
+// Keep the access token when moving between the live page and the check page.
+const diarizationLink = $('diarization-link');
+if (diarizationLink) diarizationLink.href = `diarization.html${window.location.search}`;
+
+const savedContext = localStorage.getItem('meetily.context');
+if (savedContext) $('context').value = savedContext;
+$('context').addEventListener('change', () => {
+  localStorage.setItem('meetily.context', contextValue());
+});
 
 
 refreshEnrollments();

@@ -18,6 +18,7 @@
     button.primary { background: var(--accent); border-color: var(--accent); color:#08111f; font-weight:650; }
     button:disabled { opacity:.5; cursor:not-allowed; }
     select { cursor:pointer; }
+    input[type=checkbox] { accent-color: var(--accent); margin-right:4px; }
     .status { color: var(--muted); font-size: 13px; }
     .status.error { color: #ff8c8c; }
     .meter { width: 160px; height: 8px; background: #0c1114; border-radius: 999px; overflow: hidden; }
@@ -48,6 +49,7 @@
 <body>
 <main>
   <h1>Diarization + Whisper — Live Mic</h1>
+  <div class="sub" style="margin-bottom:4px"><a id="diarization-link" href="diarization.html" style="color:#8ab4ff">Kiểm tra độ chính xác diarization →</a></div>
   <div class="sub">Nemotron-3-Diarization (NeMo-Speech.cpp, CUDA) · Whisper large-v3-turbo · audio chỉ chạy trên máy này</div>
 
   <div id="cert-banner" class="banner" hidden>
@@ -60,6 +62,10 @@
       <button id="start" class="primary">Start mic</button>
       <button id="stop" disabled>Stop</button>
       <button id="demo">Demo meeting (5 giọng)</button>
+      <label class="status" title="Bật echo cancellation / noise suppression / auto gain của trình duyệt">
+        <input id="browser-audio" type="checkbox" checked> Xử lý âm thanh trình duyệt
+      </label>
+      <input id="context" type="text" placeholder="Ngữ cảnh: người tham gia, chủ đề…" style="min-width:220px" title="Đưa vào prompt/hotwords để nhận đúng tên riêng, thuật ngữ">
       <select id="language" title="Whisper language">
         <option value="auto">Language: auto</option>
         <option value="vi" selected>Tiếng Việt</option>
