@@ -728,9 +728,54 @@ function setEnrollStatus(text, isError = false) {
 
 function renderEnrollList(names) {
   const node = $('enroll-list');
-  node.textContent = names && names.length
-    ? `Đã đăng ký: ${names.join(', ')}`
-    : 'Chưa có speaker nào được đăng ký.';
+  node.replaceChildren();
+  if (!names || names.length === 0) {
+    node.textContent = 'Chưa có speaker nào được đăng ký.';
+    return;
+  }
+  const label = document.createElement('span');
+  label.textContent = 'Đã đăng ký: ';
+  node.appendChild(label);
+  for (const name of names) {
+    const chip = document.createElement('span');
+    chip.className = 'enroll-chip';
+    chip.appendChild(document.createTextNode(name));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'enroll-delete';
+    remove.textContent = '×';
+    remove.title = `Xóa dữ liệu giọng của ${name}`;
+    remove.addEventListener('click', () => { void deleteEnrollment(name); });
+    chip.appendChild(remove);
+    node.appendChild(chip);
+  }
+}
+
+function deleteEnrollment(name) {
+  if (!window.confirm(`Xóa dữ liệu giọng đã đăng ký của "${name}"?`)) return;
+  setEnrollStatus(`Đang xóa ${name}…`);
+  const socket = new WebSocket(wsUrl('/enroll'));
+  // The server sends the current list on connect; only the second
+  // enrollments message is the result of this delete.
+  let sawInitialList = false;
+  socket.onopen = () => socket.send(JSON.stringify({ type: 'delete', name }));
+  socket.onmessage = (event) => {
+    let message;
+    try { message = JSON.parse(event.data); } catch (error) { return; }
+    if (message.type === 'enrollments') {
+      if (!sawInitialList) {
+        sawInitialList = true;
+        return;
+      }
+      renderEnrollList(message.names);
+      setEnrollStatus(`Đã xóa dữ liệu giọng của ${name}.`);
+      try { socket.close(); } catch (error) { /* ignore */ }
+    } else if (message.type === 'error') {
+      setEnrollStatus(message.message || 'Xóa thất bại.', true);
+      try { socket.close(); } catch (error) { /* ignore */ }
+    }
+  };
+  socket.onerror = () => setEnrollStatus('Không kết nối được enrollment WebSocket.', true);
 }
 
 async function resampleTo16k(file) {

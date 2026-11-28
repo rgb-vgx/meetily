@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -14,7 +15,7 @@ WEB = Path(__file__).resolve().parent
 sys.path.insert(0, str(WEB))
 
 from audio_ring import AudioRing  # noqa: E402
-from server import _transcript_text, build_session_prompt, merge_speakers  # noqa: E402
+from server import _f32_to_wav, _transcript_text, build_session_prompt, merge_speakers  # noqa: E402
 from enrollment import EnrollmentStore  # noqa: E402
 from glossary import Glossary  # noqa: E402
 from speaker_linker import LinkerConfig, SpeakerLinker  # noqa: E402
@@ -233,6 +234,26 @@ class PromptTests(unittest.TestCase):
     def test_empty_context_stays_clean(self):
         prompt = build_session_prompt("   ")
         self.assertNotIn("Cuộc họp:", prompt)
+
+
+class DiarizeFileTests(unittest.TestCase):
+    def test_f32_to_wav_roundtrip(self):
+        import tempfile
+        import wave
+
+        samples = (np.sin(np.arange(16000) / 16000 * 2 * np.pi * 440) * 0.5).astype("<f4")
+        with tempfile.NamedTemporaryFile(suffix=".f32", delete=False) as handle:
+            handle.write(samples.tobytes())
+            f32_path = handle.name
+        wav_path = _f32_to_wav(f32_path)
+        try:
+            with wave.open(wav_path) as audio:
+                self.assertEqual(audio.getnchannels(), 1)
+                self.assertEqual(audio.getframerate(), 16000)
+                self.assertEqual(audio.getnframes(), 16000)
+        finally:
+            os.unlink(f32_path)
+            os.unlink(wav_path)
 
 
 class LinkerTests(unittest.TestCase):

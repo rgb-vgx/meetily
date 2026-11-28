@@ -243,7 +243,8 @@ Kết luận: k-means thuần không đủ; cần prototype/cannot-link/quality 
 ### 10.9. So sánh 3 model diarization ngay trên web UI
 
 Trang `/diarization.html` cho chọn model (Nemotron, pyannote 3.1, DiariZen) và chạy trên
-cùng một clip; kết quả được lưu bằng `benchmark/scripts/compare_diarize_models.py` và
+cùng một clip; audio được ghi tạm ra đĩa (f32) nên không giới hạn thời lượng — đã thử
+file 20 phút (1250 s): upload 4.4 s, diarize 20.8 s, RSS server giữ 41–42 MB; kết quả được lưu bằng `benchmark/scripts/compare_diarize_models.py` và
 chấm DER bằng `eval_compare_der.py` (collar 0.25 s, overlap được tính).
 
 | Model | Weighted DER | Macro DER | 7 clip |

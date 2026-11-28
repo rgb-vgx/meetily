@@ -28,7 +28,7 @@ function wsUrl(path) {
 async function decodeTo16k(buffer) {
   const context = new AudioContext();
   const decoded = await context.decodeAudioData(buffer);
-  const seconds = Math.min(decoded.duration, 600);
+  const seconds = decoded.duration;
   const frames = Math.max(1, Math.ceil(seconds * 16000));
   const offline = new OfflineAudioContext(1, frames, 16000);
   const source = offline.createBufferSource();

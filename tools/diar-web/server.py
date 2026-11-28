@@ -1085,33 +1085,45 @@ async def enroll_handler(ws):
             await client.close()
 
 
-def _write_temp_wav(audio: np.ndarray) -> str:
+def _f32_to_wav(f32_path: str) -> str:
+    """Stream a raw f32 mono 16 kHz file into a 16-bit WAV on disk."""
     import tempfile
 
-    fd, path = tempfile.mkstemp(prefix="diarize-", suffix=".wav")
+    fd, wav_path = tempfile.mkstemp(prefix="diarize-", suffix=".wav")
     os.close(fd)
-    clipped = np.clip(np.nan_to_num(audio, nan=0.0, posinf=0.0, neginf=0.0), -1.0, 1.0)
-    with wave.open(path, "wb") as handle:
-        handle.setnchannels(1)
-        handle.setsampwidth(2)
-        handle.setframerate(16000)
-        handle.writeframes((clipped * 32767).astype("<i2").tobytes())
-    return path
-
-
-def _run_script_diarizer(model_id: str, python: str, script: str, audio: np.ndarray) -> dict:
-    path = _write_temp_wav(audio)
     try:
-        proc = subprocess.run(
-            [python, script, "--audio", path],
-            capture_output=True,
-            timeout=DIARIZE_MODEL_TIMEOUT_S,
-        )
-    finally:
+        with wave.open(wav_path, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(16000)
+            with open(f32_path, "rb") as src:
+                while True:
+                    chunk = src.read(16000 * 4)  # one second at a time
+                    if not chunk:
+                        break
+                    usable = len(chunk) // 4 * 4
+                    samples = np.frombuffer(chunk[:usable], dtype="<f4")
+                    samples = np.nan_to_num(
+                        samples, nan=0.0, posinf=0.0, neginf=0.0
+                    )
+                    out.writeframes(
+                        (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+                    )
+    except Exception:
         try:
-            os.unlink(path)
+            os.unlink(wav_path)
         except OSError:
             pass
+        raise
+    return wav_path
+
+
+def _run_script_diarizer(model_id: str, python: str, script: str, wav_path: str) -> dict:
+    proc = subprocess.run(
+        [python, script, "--audio", wav_path],
+        capture_output=True,
+        timeout=DIARIZE_MODEL_TIMEOUT_S,
+    )
 
     payload = None
     for line in proc.stdout.decode("utf-8", "replace").splitlines():
@@ -1127,19 +1139,22 @@ def _run_script_diarizer(model_id: str, python: str, script: str, audio: np.ndar
     return payload
 
 
-def run_diarization(audio: np.ndarray, model: str = "nemotron") -> dict:
+def run_diarization_file(f32_path: str, duration_s: float, model: str = "nemotron") -> dict:
+    """Diarize a raw f32 file on disk; no duration limit, memory stays flat."""
     segments = None
     if model == "nemotron":
         env = dict(os.environ)
         if DIAR_LD_LIBRARY_PATH:
             env["LD_LIBRARY_PATH"] = DIAR_LD_LIBRARY_PATH
-        proc = subprocess.run(
-            [DIAR_BIN, "--model", DIAR_MODEL, "--gpu", GPU],
-            input=audio.astype("<f4").tobytes(),
-            capture_output=True,
-            env=env,
-            timeout=600,
-        )
+        timeout = max(600.0, float(duration_s) * 1.5 + 300.0)
+        with open(f32_path, "rb") as source:
+            proc = subprocess.run(
+                [DIAR_BIN, "--model", DIAR_MODEL, "--gpu", GPU],
+                stdin=source,
+                capture_output=True,
+                env=env,
+                timeout=timeout,
+            )
         for raw in proc.stdout.decode("utf-8", "replace").splitlines():
             try:
                 message = json.loads(raw)
@@ -1150,14 +1165,28 @@ def run_diarization(audio: np.ndarray, model: str = "nemotron") -> dict:
         if segments is None:
             raise RuntimeError(proc.stderr.decode("utf-8", "replace")[-500:])
     elif model == "pyannote":
-        payload = _run_script_diarizer(
-            model, SPEAKER_PYTHON, PYANNOTE_DIARIZATION_SCRIPT, audio
-        )
+        wav_path = _f32_to_wav(f32_path)
+        try:
+            payload = _run_script_diarizer(
+                model, SPEAKER_PYTHON, PYANNOTE_DIARIZATION_SCRIPT, wav_path
+            )
+        finally:
+            try:
+                os.unlink(wav_path)
+            except OSError:
+                pass
         segments = payload.get("segments", [])
     elif model == "diarizen":
         if not DIARIZEN_PYTHON:
             raise RuntimeError("diarizen venv not found; set DIARIZEN_PYTHON")
-        payload = _run_script_diarizer(model, DIARIZEN_PYTHON, DIARIZEN_SCRIPT, audio)
+        wav_path = _f32_to_wav(f32_path)
+        try:
+            payload = _run_script_diarizer(model, DIARIZEN_PYTHON, DIARIZEN_SCRIPT, wav_path)
+        finally:
+            try:
+                os.unlink(wav_path)
+            except OSError:
+                pass
         segments = payload.get("segments", [])
     else:
         raise RuntimeError(f"unknown diarization model: {model}")
@@ -1169,29 +1198,56 @@ def run_diarization(audio: np.ndarray, model: str = "nemotron") -> dict:
         "type": "diarization",
         "model": model,
         "model_label": label,
-        "duration_s": round(float(audio.size) / 16000, 2),
+        "duration_s": round(float(duration_s), 2),
         "segments": segments,
         "speakers": len({s.get("speaker") for s in segments if s.get("speaker") is not None}),
     }
 
 
 async def diarize_handler(ws):
-    """Offline diarization for the Diarization check page."""
-    audio = np.zeros(0, dtype=np.float32)
+    """Offline diarization for the Diarization check page.
+
+    Audio is spooled to a temp f32 file, so upload size is bounded by disk
+    rather than RAM and long meetings are supported.
+    """
+    import tempfile
+
     model = "nemotron"
+    f32_path = None
+    handle = None
+    sample_count = 0
+
+    def reset_audio(remove=True):
+        nonlocal f32_path, handle, sample_count
+        if handle is not None:
+            try:
+                handle.close()
+            except OSError:
+                pass
+            handle = None
+        if f32_path and remove:
+            try:
+                os.unlink(f32_path)
+            except OSError:
+                pass
+        f32_path = None
+        sample_count = 0
+
     try:
         async for message in ws:
             if isinstance(message, (bytes, bytearray, memoryview)):
+                if handle is None:
+                    continue
                 frames = np.frombuffer(bytes(message), dtype="<f4").astype(np.float32)
                 frames = np.nan_to_num(frames, nan=0.0, posinf=0.0, neginf=0.0)
-                audio = np.concatenate([audio, frames])[-int(600 * 16000):]
+                handle.write(frames.astype("<f4").tobytes())
+                sample_count += frames.size
                 continue
             try:
                 control = json.loads(message)
             except json.JSONDecodeError:
                 continue
             if control.get("type") == "start":
-                audio = np.zeros(0, dtype=np.float32)
                 requested = str(control.get("model") or "nemotron")
                 known = {entry["id"] for entry in DIARIZE_MODELS}
                 if requested not in known:
@@ -1199,21 +1255,35 @@ async def diarize_handler(ws):
                                     "message": f"unknown model: {requested}"})
                     continue
                 model = requested
+                reset_audio()
+                fd, f32_path = tempfile.mkstemp(prefix="diarize-", suffix=".f32")
+                handle = os.fdopen(fd, "wb")
                 await send(ws, {"type": "status", "stage": "processing", "model": model})
             elif control.get("type") == "stop":
-                if audio.size < int(0.5 * 16000):
+                if handle is not None:
+                    handle.close()
+                    handle = None
+                if f32_path is None or sample_count < int(0.5 * 16000):
                     await send(ws, {"type": "error", "component": "diarization",
                                     "message": "need at least 0.5 s audio"})
+                    reset_audio()
                     continue
-                await send(ws, {"type": "status", "stage": "processing", "model": model})
+                duration_s = sample_count / 16000
+                await send(ws, {"type": "status", "stage": "processing", "model": model,
+                                "duration_s": round(duration_s, 1)})
                 try:
-                    result = await asyncio.to_thread(run_diarization, audio, model)
+                    result = await asyncio.to_thread(
+                        run_diarization_file, f32_path, duration_s, model
+                    )
                     await send(ws, result)
                 except Exception as error:  # noqa: BLE001
                     await send(ws, {"type": "error", "component": "diarization",
                                     "model": model, "message": str(error)})
+                reset_audio()
     except (ConnectionClosed, asyncio.TimeoutError):
         pass
+    finally:
+        reset_audio()
 
 
 async def relay_streaming_asr(client_ws, queue, language, prompt):
