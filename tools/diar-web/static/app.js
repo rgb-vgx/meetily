@@ -216,7 +216,10 @@ function renderDraft() {
   const node = $('draft-text');
   if (!node) return;
   const partial = state.partial;
-  node.textContent = partial && partial.text ? partial.text : 'Chưa có bản nháp.';
+  const text = partial && partial.text ? partial.text : 'Chưa có bản nháp.';
+  // Keep the pane bounded; a runaway draft must not resize the page.
+  node.textContent = text.length > 2000 ? text.slice(-2000) : text;
+  node.scrollTop = node.scrollHeight;
   const meta = $('draft-meta');
   if (meta) {
     meta.textContent = partial && partial.text
