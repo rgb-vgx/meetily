@@ -23,7 +23,14 @@ from faster_whisper.vad import VadOptions
 
 HALLUCINATIONS = (
     "đăng ký kênh",
+    "đăng kí kênh",
+    "đăng ký cho kênh",
+    "đăng kí cho kênh",
     "ủng hộ kênh",
+    "bấm chuông",
+    "nhấn chuông",
+    "video hấp dẫn",
+    "lalaschool",
     "thanks for watching",
     "thank you for watching",
     "subscribe",
