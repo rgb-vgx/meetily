@@ -64,6 +64,8 @@ export SPEAKER_LINKER="${SPEAKER_LINKER:-1}"
 # A/B on the demo clips: large-v3 gives better punctuation/entity recall than
 # PhoWhisper-large; keep it switchable with FW_MODEL=... for noisy domains.
 export FW_MODEL="${FW_MODEL:-Systran/faster-whisper-large-v3}"
+# Match the desktop app's longer ASR context; smaller values reduce latency.
+export FW_WINDOW_SECONDS="${FW_WINDOW_SECONDS:-20}"
 # Applied only to the NeMo helper (it bundles an older libstdc++ that must not
 # leak into whisper-helper).
 export DIAR_LD_LIBRARY_PATH="$NEMO_PREFIX/lib"

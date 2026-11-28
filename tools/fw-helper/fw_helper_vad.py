@@ -25,6 +25,13 @@ SR = 16000
 VAD_INTERVAL = int(0.8 * SR)  # run VAD every 0.8 s of new audio
 FINALIZE_MARGIN = int(0.8 * SR)  # wait 0.8 s after speech before finalizing
 MAX_BUFFER = 45 * SR
+# Whisper needs context; transcribing isolated VAD utterances produces short,
+# hallucinated fragments. Group nearby speech into windows like the desktop app.
+WINDOW_MAX = int(float(os.environ.get("FW_WINDOW_SECONDS", "20")) * SR)
+WINDOW_GAP = int(float(os.environ.get("FW_WINDOW_GAP_SECONDS", "1.2")) * SR)
+# Fixed-window mode: transcribe 15 s windows (desktop-app-like context) instead
+# of isolated VAD utterances. Set FW_WINDOW_MODE=0 to use VAD groups.
+WINDOW_MODE = os.environ.get("FW_WINDOW_MODE", "1").lower() not in ("0", "false", "no")
 MODEL_ID = os.environ.get("FW_MODEL", "kiendt/PhoWhisper-large-ct2")
 DEVICE = os.environ.get("FW_DEVICE", "cuda")
 COMPUTE = os.environ.get("FW_COMPUTE", "float16")
@@ -33,7 +40,7 @@ VAD_OPTIONS = VadOptions(
     min_speech_duration_ms=300,
     min_silence_duration_ms=700,
     speech_pad_ms=350,
-    max_speech_duration_s=12,
+    max_speech_duration_s=30,
 )
 INITIAL_PROMPT = os.environ.get("FW_PROMPT", "").strip()
 HOTWORDS = os.environ.get("FW_HOTWORDS", "").strip()
@@ -156,7 +163,7 @@ def main():
             segments, _ = model.transcribe(
                 samples,
                 language=language,
-                vad_filter=False,
+                vad_filter=True,
                 beam_size=5,
                 initial_prompt=INITIAL_PROMPT or None,
                 hotwords=HOTWORDS or None,
@@ -231,32 +238,66 @@ def main():
         nonlocal processed_end, audio, buffer_start
         if len(audio) < int(0.3 * SR):
             return
+        if not WINDOW_MODE:
+            return process_vad(final)
+
+        # Fixed windows give Whisper enough context; do not split at every
+        # 700 ms silence. VAD still runs inside model.transcribe().
+        while len(audio) - FINALIZE_MARGIN >= WINDOW_MAX or (final and len(audio) >= int(0.5 * SR)):
+            size = WINDOW_MAX if len(audio) - FINALIZE_MARGIN >= WINDOW_MAX else len(audio)
+            transcribe(audio[:size], buffer_start)
+            processed_end = buffer_start + size
+            audio = audio[size:]
+            buffer_start += size
+            if final and len(audio) < int(0.5 * SR):
+                break
+        # Trim ancient audio if the caller keeps pushing after a long silence.
+        if buffer_start > processed_end + 10 * SR:
+            buffer_start = processed_end
+
+    def process_vad(final=False):
+        nonlocal processed_end, audio, buffer_start
         try:
             stamps = get_speech_timestamps(audio, VAD_OPTIONS, sampling_rate=SR)
         except Exception as error:  # noqa: BLE001
             emit({"type": "error", "message": f"vad failed: {error}"})
             return
+        groups = []
+        current = None
         for stamp in stamps:
             start = int(stamp["start"])
             end = int(stamp["end"])
+            if end <= processed_end - buffer_start:
+                continue
+            if start < processed_end - buffer_start:
+                start = processed_end - buffer_start
+            if end - start < int(0.15 * SR):
+                continue
+            if current is None:
+                current = [start, end]
+            elif start - current[1] <= WINDOW_GAP and end - current[0] <= WINDOW_MAX:
+                current[1] = max(current[1], end)
+            else:
+                groups.append(tuple(current))
+                current = [start, end]
+        if current is not None:
+            groups.append(tuple(current))
+        for start, end in groups:
             abs_start = buffer_start + start
             abs_end = buffer_start + end
             if abs_end <= processed_end:
                 continue
-            if abs_start < processed_end:
-                start = processed_end - buffer_start
             if not final and end > len(audio) - FINALIZE_MARGIN:
                 continue
-            if end - start < int(0.15 * SR):
+            if end - start < int(0.3 * SR):
                 continue
             transcribe(audio[start:end], abs_start)
             processed_end = max(processed_end, abs_end)
-
-        # Drop audio that is safely before the finalized point.
         drop = processed_end - buffer_start - int(1.0 * SR)
         if drop > 10 * SR and len(audio) > MAX_BUFFER // 2:
             audio = audio[drop:]
             buffer_start += drop
+
 
     stdin = sys.stdin.buffer
     while True:
