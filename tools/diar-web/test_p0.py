@@ -192,10 +192,16 @@ class EnrollmentTests(unittest.TestCase):
 
 class GlossaryTests(unittest.TestCase):
     def test_alias_replacement_and_hotwords(self):
-        glossary = Glossary(["Meetily", "Nemotron"], {"meeting note": ["mít tinh nốt"]})
+        glossary = Glossary(
+            ["Meetily", "Nemotron"],
+            {"meeting note": ["mít tinh nốt"], "diarization": ["Diarivino ReliTeam", "Diarivino"]},
+        )
         self.assertEqual(glossary.apply("bài mít tinh nốt hôm nay"), "bài meeting note hôm nay")
         self.assertIn("Meetily", glossary.hotwords)
         self.assertEqual(glossary.apply("mít tinh nốtx"), "mít tinh nốtx")
+        self.assertEqual(
+            glossary.apply("Diarivino ReliTeam dùng Nemotron"), "diarization dùng Nemotron"
+        )
 
     def test_load_missing_file_is_empty(self):
         glossary = Glossary.load("/tmp/does-not-exist-glossary.json")

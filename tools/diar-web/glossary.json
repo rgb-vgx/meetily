@@ -37,10 +37,24 @@
       "Diary Dino",
       "di original",
       "đi ô ri",
-      "đi a ri"
+      "đi a ri",
+      "Diarivino ReliTeam",
+      "Diarivino"
     ],
-    "LiteLLM": ["liteo", "lý theo", "lai ti eo"],
-    "Meetily": ["metily", "mê ti li", "me ti li"],
-    "PhoWhisper": ["pho whisper", "phô whisper", "phô uých pơ"]
+    "LiteLLM": [
+      "liteo",
+      "lý theo",
+      "lai ti eo"
+    ],
+    "Meetily": [
+      "metily",
+      "mê ti li",
+      "me ti li"
+    ],
+    "PhoWhisper": [
+      "pho whisper",
+      "phô whisper",
+      "phô uých pơ"
+    ]
   }
 }

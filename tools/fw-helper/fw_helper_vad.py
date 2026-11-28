@@ -52,6 +52,8 @@ PARTIAL_INTERVAL = int(float(os.environ.get("FW_PARTIAL_INTERVAL_SECONDS", "3.0"
 PARTIAL_WINDOW = int(float(os.environ.get("FW_PARTIAL_WINDOW_SECONDS", "4.0")) * SR)
 PARTIAL_MIN = int(float(os.environ.get("FW_PARTIAL_MIN_SECONDS", "1.5")) * SR)
 PARTIAL_MIN_RMS = float(os.environ.get("FW_PARTIAL_MIN_RMS", "0.004"))
+# A smaller model for the provisional pass keeps the 20 s final pass cheap.
+PARTIAL_MODEL_ID = os.environ.get("FW_PARTIAL_MODEL", "").strip() or MODEL_ID
 MODEL_ID = os.environ.get("FW_MODEL", "kiendt/PhoWhisper-large-ct2")
 DEVICE = os.environ.get("FW_DEVICE", "cuda")
 COMPUTE = os.environ.get("FW_COMPUTE", "float16")
@@ -208,6 +210,10 @@ def main():
     started = time.time()
     emit({"type": "status", "stage": "loading", "model": MODEL_ID})
     model = WhisperModel(MODEL_ID, device=DEVICE, compute_type=COMPUTE)
+    partial_model = model
+    if PARTIAL and PARTIAL_MODEL_ID != MODEL_ID:
+        emit({"type": "status", "stage": "loading", "model": PARTIAL_MODEL_ID, "component": "partial"})
+        partial_model = WhisperModel(PARTIAL_MODEL_ID, device=DEVICE, compute_type=COMPUTE)
     emit({"type": "ready", "model": MODEL_ID, "vad": "silero", "load_ms": int((time.time() - started) * 1000)})
 
     audio = np.zeros(0, dtype=np.float32)
@@ -319,7 +325,7 @@ def main():
         if len(window) < SR:
             window = np.pad(window, (0, SR - len(window)))
         try:
-            segments, _ = model.transcribe(
+            segments, _ = partial_model.transcribe(
                 window,
                 language=language,
                 vad_filter=False,
