@@ -88,6 +88,9 @@ SPEAKER_MODEL = os.environ.get(
 )
 SPEAKER_DEVICE = os.environ.get("SPEAKER_DEVICE", "cpu")
 SPEAKER_BACKEND = os.environ.get("SPEAKER_BACKEND", "auto")
+# Optional nemo-speech realtime endpoint for live draft text, e.g.
+# ws://127.0.0.1:8092/v1/audio/transcriptions/realtime (Nemotron 3.5 streaming).
+ASR_STREAM_URL = os.environ.get("ASR_STREAM_URL", "").strip()
 
 
 def _default_diarizen_python() -> str:
@@ -1205,6 +1208,101 @@ async def diarize_handler(ws):
         pass
 
 
+async def relay_streaming_asr(client_ws, queue, language, prompt):
+    """Mirror session audio to a nemo-speech realtime endpoint for draft text."""
+    try:
+        remote = await websockets.connect(ASR_STREAM_URL, max_size=16 * 1024 * 1024)
+    except Exception as error:  # noqa: BLE001
+        await send(
+            client_ws,
+            {
+                "type": "status",
+                "stage": "warning",
+                "component": "stream_asr",
+                "message": f"streaming ASR unavailable: {error}",
+            },
+        )
+        return
+
+    session = {"endpointing_ms": 600}
+    if language and language != "auto":
+        session["language"] = language
+    if prompt:
+        session["prompt"] = prompt
+    await send(remote, {"type": "session.update", "session": session})
+
+    started = time.time()
+    state = {"text": "", "start": 0.0}
+
+    async def reader():
+        async for raw in remote:
+            try:
+                event = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            kind = str(event.get("type", ""))
+            if kind.endswith("delta"):
+                delta = event.get("delta") or ""
+                if not delta:
+                    continue
+                if not state["text"]:
+                    state["start"] = max(0.0, time.time() - started)
+                state["text"] += delta
+                await send(
+                    client_ws,
+                    {
+                        "type": "partial",
+                        "source": "nemotron",
+                        "start": round(state["start"], 2),
+                        "end": round(max(0.0, time.time() - started), 2),
+                        "text": state["text"].strip(),
+                    },
+                )
+            elif kind.endswith("completed"):
+                text = (event.get("transcript") or state["text"]).strip()
+                state["text"] = ""
+                if text:
+                    await send(
+                        client_ws,
+                        {
+                            "type": "partial",
+                            "source": "nemotron",
+                            "start": round(state["start"], 2),
+                            "end": round(max(0.0, time.time() - started), 2),
+                            "text": text,
+                        },
+                    )
+                state["start"] = max(0.0, time.time() - started)
+            elif kind == "error":
+                print(
+                    f"[stream_asr] {event.get('code')}: {event.get('message')}",
+                    flush=True,
+                )
+
+    reader_task = asyncio.create_task(reader())
+    try:
+        while True:
+            frames = await queue.get()
+            if frames is None:
+                break
+            pcm16 = (np.clip(frames, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+            try:
+                await remote.send(pcm16)
+            except ConnectionClosed:
+                break
+        try:
+            await send(remote, {"type": "input_audio_buffer.commit"})
+        except ConnectionClosed:
+            pass
+    finally:
+        reader_task.cancel()
+        await asyncio.gather(reader_task, return_exceptions=True)
+        try:
+            await remote.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 async def handler(ws, path=None):
     path = path or getattr(ws, "path", "/ws")
     if path.startswith("/enroll"):
@@ -1228,6 +1326,8 @@ async def handler(ws, path=None):
     recording_path = None
     language = "vi"
     stop_requested = False
+    stream_queue = None
+    stream_task = None
 
     try:
         first = await asyncio.wait_for(ws.recv(), timeout=30)
@@ -1237,6 +1337,13 @@ async def handler(ws, path=None):
         session_prompt = build_session_prompt(session_context)
 
         await send(ws, {"type": "status", "stage": "starting"})
+
+        if ASR_STREAM_URL:
+            stream_queue = asyncio.Queue(maxsize=200)
+            stream_task = asyncio.create_task(
+                relay_streaming_asr(ws, stream_queue, language, session_prompt)
+            )
+            tasks.append(stream_task)
 
         if RECORD_AUDIO:
             try:
@@ -1291,6 +1398,9 @@ async def handler(ws, path=None):
                 whisper_env["FW_HOTWORDS"] = hotwords
             if session_prompt and not whisper_env.get("FW_PROMPT"):
                 whisper_env["FW_PROMPT"] = session_prompt
+            if ASR_STREAM_URL:
+                # Streaming drafts come from nemo-speech; keep whisper for finals.
+                whisper_env["FW_PARTIAL"] = "0"
             whisper = await asyncio.create_subprocess_exec(
                 WHISPER_BIN,
                 "--model",
@@ -1425,6 +1535,11 @@ async def handler(ws, path=None):
                         queue.put_nowait(data)
                     except asyncio.QueueFull:
                         print(f"[session] audio queue full for {proc.pid}; dropping chunk", flush=True)
+                if stream_queue is not None:
+                    try:
+                        stream_queue.put_nowait(frames)
+                    except asyncio.QueueFull:
+                        pass
             else:
                 try:
                     control = json.loads(message)
@@ -1503,6 +1618,15 @@ async def handler(ws, path=None):
 
         if embed_client is not None:
             await embed_client.close()
+        if stream_queue is not None and stream_task is not None:
+            try:
+                stream_queue.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
+            try:
+                await asyncio.wait_for(stream_task, timeout=5)
+            except Exception:  # noqa: BLE001 - draft relay is best effort
+                pass
         for proc in procs:
             await terminate_helper(proc)
         for task in tasks:

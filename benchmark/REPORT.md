@@ -292,6 +292,31 @@ cửa sổ 20 s chốt. Chi phí đo trên `vi_3spk_90` (48 s audio): 8.9 s → 
 vẫn dưới realtime. Bản nháp sai nhiều hơn final (4 s thiếu ngữ cảnh) nên chỉ dùng để
 người dùng thấy tiến độ, không dùng làm nội dung biên bản.
 
+Dùng model nhỏ cho pass nháp (`Systran/faster-whisper-small`): 11.5 s (1.3×); `tiny`
+nhanh không đáng kể nhưng chất lượng rất kém.
+
+### 10.11. Nemotron 3.5 ASR streaming (draft thật)
+
+`nemotron-3.5` là speech-LLM: SDK C chỉ nhận **complete audio**
+(`nemo_speech_asr_streaming_recognize` trả INVALID_ARGUMENT), nên không thể streaming
+từng frame. Tuy nhiên `nemo-speech serve` mở WebSocket
+`/v1/audio/transcriptions/realtime` làm chunked streaming và trả partial liên tục.
+
+Đo trên máy (GPU 12 GB):
+
+| Cách chạy | WER | Ghi chú |
+|---|---|---|
+| Nemotron 3.5, cả file | 32.5% | benchmark cũ |
+| Nemotron 3.5, chia 5 s | 26.2% | 10 chunk, 2.9 s tổng |
+| faster-whisper-small, chia 5 s | 34.8% | 1.5 s tổng |
+| large-v3 cả file (final hiện tại) | 11.0% | |
+
+Tích hợp: server mở WebSocket realtime của `nemo-speech serve` (sidecar cổng 8092,
+model q8_0 742 MB) và forward PCM16; delta → `{"type":"partial","source":"nemotron"}`,
+whisper large-v3 vẫn là nguồn final (partial của whisper tự tắt khi có stream).
+Đo live qua domain public: partial đầu tiên sau **~0.4 s** audio, 105 delta cho 48 s,
+8 final từ large-v3. Chi phí thêm ~1 GB VRAM; tắt bằng `NEMO_ASR_STREAM=0`.
+
 ## 11. Khuyến nghị cập nhật
 
 1. **P0**: xây gold set thật + annotation entity/action; cross-session enrollment với 2–3 mẫu/người.

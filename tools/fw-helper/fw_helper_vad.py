@@ -32,9 +32,6 @@ WINDOW_GAP = int(float(os.environ.get("FW_WINDOW_GAP_SECONDS", "1.2")) * SR)
 # Fixed-window mode: transcribe 15 s windows (desktop-app-like context) instead
 # of isolated VAD utterances. Set FW_WINDOW_MODE=0 to use VAD groups.
 WINDOW_MODE = os.environ.get("FW_WINDOW_MODE", "1").lower() not in ("0", "false", "no")
-# Cut long windows at the quietest point instead of blindly at WINDOW_MAX, so
-# words are not sliced in half. Search only in the last few seconds and never
-# return a window shorter than WINDOW_MIN.
 # Cut long windows at a real silence instead of blindly at WINDOW_MAX. Off by
 # default: on the 48 s reference clip it split one word pair and cost 0.6 pp
 # WER, so enable with FW_WINDOW_CUT=1 only after measuring your own data.
@@ -52,9 +49,9 @@ PARTIAL_INTERVAL = int(float(os.environ.get("FW_PARTIAL_INTERVAL_SECONDS", "3.0"
 PARTIAL_WINDOW = int(float(os.environ.get("FW_PARTIAL_WINDOW_SECONDS", "4.0")) * SR)
 PARTIAL_MIN = int(float(os.environ.get("FW_PARTIAL_MIN_SECONDS", "1.5")) * SR)
 PARTIAL_MIN_RMS = float(os.environ.get("FW_PARTIAL_MIN_RMS", "0.004"))
+MODEL_ID = os.environ.get("FW_MODEL", "kiendt/PhoWhisper-large-ct2")
 # A smaller model for the provisional pass keeps the 20 s final pass cheap.
 PARTIAL_MODEL_ID = os.environ.get("FW_PARTIAL_MODEL", "").strip() or MODEL_ID
-MODEL_ID = os.environ.get("FW_MODEL", "kiendt/PhoWhisper-large-ct2")
 DEVICE = os.environ.get("FW_DEVICE", "cuda")
 COMPUTE = os.environ.get("FW_COMPUTE", "float16")
 VAD_OPTIONS = VadOptions(

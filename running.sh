@@ -80,6 +80,38 @@ fi
 export WHISPER_BIN="${WHISPER_BIN:-$ROOT/tools/fw-helper/fw-whisper-helper}"
 export DIAR_BIN="${DIAR_BIN:-$ROOT/tools/nemo-diar-helper/nemo-diar-helper}"
 
+# ---- optional nemo-speech realtime ASR for live draft text
+# Nemotron 3.5 speech-LLM recognizes complete audio only, so the SDK cannot
+# stream it; the HTTP server exposes a realtime WebSocket that does chunked
+# streaming and is fast enough for drafts (~0.4 s to first partial).
+NEMO_BIN="${NEMO_SPEECH_BIN:-$HOME/.local/share/nemo-speech/bin/nemo-speech}"
+if [[ -z "${NEMO_ASR_GGUF:-}" ]]; then
+  NEMO_ASR_GGUF="$(ls "$HOME"/.cache/nemo-speech/models/nvidia/nemotron-3.5-asr-streaming-0.6b/*/*.q8_0.gguf 2>/dev/null | head -1 || true)"
+fi
+if [[ "${NEMO_ASR_STREAM:-1}" == "1" && -x "$NEMO_BIN" && -n "${NEMO_ASR_GGUF:-}" ]]; then
+  NEMO_ASR_PORT="${NEMO_ASR_PORT:-8092}"
+  if ! ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":${NEMO_ASR_PORT}$"; then
+    log "starting nemo-speech ASR stream on 127.0.0.1:$NEMO_ASR_PORT"
+    nohup "$NEMO_BIN" serve --asr-model "$NEMO_ASR_GGUF" \
+      --host 127.0.0.1 --port "$NEMO_ASR_PORT" --no-ui \
+      > /tmp/meetily-nemo-asr.log 2>&1 &
+    for _ in $(seq 1 30); do
+      sleep 1
+      if curl -fsS "http://127.0.0.1:$NEMO_ASR_PORT/health" >/dev/null 2>&1; then
+        break
+      fi
+    done
+  fi
+  if curl -fsS "http://127.0.0.1:$NEMO_ASR_PORT/health" >/dev/null 2>&1; then
+    export ASR_STREAM_URL="ws://127.0.0.1:$NEMO_ASR_PORT/v1/audio/transcriptions/realtime"
+    log "streaming ASR drafts: $ASR_STREAM_URL"
+  else
+    log "WARNING: nemo-speech ASR stream did not become ready; drafts fall back to whisper partials"
+  fi
+else
+  log "streaming ASR drafts disabled (NEMO_ASR_STREAM=0 or model missing)"
+fi
+
 # ---- network / runtime
 if [[ -z "${DIAR_WEB_HOST:-}" ]]; then
   DIAR_WEB_HOST="$(tailscale ip -4 2>/dev/null | head -1 || true)"
