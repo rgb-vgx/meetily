@@ -7,7 +7,7 @@
 #   SUMMARY_PROVIDER=ollama ./running.sh
 #
 # Optional secret file (never commit):
-#   running.env                  # OPENCODE_API_KEY=..., OLLAMA_*, ...
+#   running.env                  # HF_TOKEN=..., ENDPOINT_LLM=..., API_KEY=..., OLLAMA_*
 #
 # The service records audio locally and runs models on this machine.
 set -euo pipefail
@@ -127,8 +127,8 @@ export SUMMARY_PROVIDER="${SUMMARY_PROVIDER:-opencode}"
 
 # Auto-summary needs a configured provider. Without a key, keep the service up
 # but skip the automatic summary (manual summary shows the provider error).
-if [[ "$SUMMARY_PROVIDER" == "opencode" && -z "${OPENCODE_API_KEY:-}" ]]; then
-  log "WARNING: OPENCODE_API_KEY not set; AUTO_SUMMARY_AFTER_STOP disabled."
+if [[ "$SUMMARY_PROVIDER" == "opencode" && -z "${OPENCODE_API_KEY:-}${API_KEY:-}" ]]; then
+  log "WARNING: API_KEY/OPENCODE_API_KEY not set; AUTO_SUMMARY_AFTER_STOP disabled."
   export AUTO_SUMMARY_AFTER_STOP="${AUTO_SUMMARY_AFTER_STOP:-0}"
 fi
 

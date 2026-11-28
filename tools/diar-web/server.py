@@ -235,9 +235,17 @@ AUTO_SUMMARY_AFTER_STOP = os.environ.get("AUTO_SUMMARY_AFTER_STOP", "1").lower()
     "no",
 )
 
-OPENCODE_BASE_URL = os.environ.get("OPENCODE_BASE_URL", "https://opencode.ai/inference/openai/v1")
-OPENCODE_API_KEY = os.environ.get("OPENCODE_API_KEY", "")
-OPENCODE_MODEL = os.environ.get("OPENCODE_MODEL", "deepseek-v4.1-flash")
+OPENCODE_BASE_URL = (
+    os.environ.get("OPENCODE_BASE_URL")
+    or os.environ.get("ENDPOINT_LLM")
+    or "https://opencode.ai/inference/openai/v1"
+)
+OPENCODE_API_KEY = os.environ.get("OPENCODE_API_KEY") or os.environ.get("API_KEY", "")
+OPENCODE_MODEL = (
+    os.environ.get("OPENCODE_MODEL")
+    or os.environ.get("LLM_MODEL")
+    or "deepseek-v4.1-flash"
+)
 OPENCODE_REASONING_EFFORT = os.environ.get("OPENCODE_REASONING_EFFORT", "none")
 SUMMARY_MAX_TOKENS = int(os.environ.get("SUMMARY_MAX_TOKENS", "2000"))
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
@@ -423,7 +431,7 @@ def _call_llm(transcript: str) -> str:
         headers = {"Content-Type": "application/json"}
     else:
         if not OPENCODE_API_KEY:
-            raise RuntimeError("OPENCODE_API_KEY chưa cấu hình")
+            raise RuntimeError("API_KEY (hoặc OPENCODE_API_KEY) chưa cấu hình")
         url = OPENCODE_BASE_URL.rstrip("/") + "/chat/completions"
         body = {
             "model": OPENCODE_MODEL,
