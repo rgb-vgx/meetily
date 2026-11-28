@@ -542,6 +542,12 @@ async function startUpload(file) {
   uploadStarted = false;
   uploadSamples = samples;
   uploadOffset = 0;
+  const audio = $('upload-audio');
+  if (audio) {
+    audio.src = URL.createObjectURL(file);
+    audio.playbackRate = uploadSpeed;
+    if ('preservesPitch' in audio) audio.preservesPitch = true;
+  }
   $('start').disabled = true;
   $('demo').disabled = true;
   $('upload').disabled = true;
@@ -557,6 +563,7 @@ function maybeStartUpload() {
   state.startedAt = performance.now();
   startTimer();
   startDiagnostics();
+  playUploadAudio();
 
   uploadTimer = setInterval(() => {
     if (!uploadMode || !ws || ws.readyState !== WebSocket.OPEN) {
@@ -578,6 +585,24 @@ function maybeStartUpload() {
       waitForUploadTranscript();
     }
   }, 100);
+}
+
+function playUploadAudio() {
+  const audio = $('upload-audio');
+  if (!audio || !audio.src) return;
+  audio.playbackRate = uploadSpeed;
+  if ('preservesPitch' in audio) audio.preservesPitch = true;
+  audio.play().catch((error) => {
+    console.warn('upload playback unavailable', error);
+  });
+}
+
+function stopUploadAudio() {
+  const audio = $('upload-audio');
+  if (!audio) return;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
 }
 
 function waitForUploadTranscript() {
@@ -846,6 +871,7 @@ function stop(sendStop = true) {
   uploadStarted = false;
   uploadSamples = null;
   uploadOffset = 0;
+  stopUploadAudio();
   $('upload').disabled = false;
   if (wasUploading && !sendStop) {
     setStatus('Upload dừng');
@@ -870,6 +896,8 @@ $('upload-file').addEventListener('change', (event) => {
 });
 $('upload-speed').addEventListener('change', (event) => {
   uploadSpeed = Number(event.target.value) || 2;
+  const audio = $('upload-audio');
+  if (audio && !audio.paused) audio.playbackRate = uploadSpeed;
 });
 $('copy-summary').addEventListener('click', async () => {
   const text = $('summary-content').textContent || '';
