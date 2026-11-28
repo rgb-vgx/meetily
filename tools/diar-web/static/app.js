@@ -268,8 +268,20 @@ function handleMessage(message) {
   } else if (message.type === 'draft') {
     const text = String(message.text || '').trim();
     if (text) {
-      state.drafts.push({ start: Number(message.start) || 0, end: Number(message.end) || 0, text });
-      if (state.drafts.length > 30) state.drafts.shift();
+      const entry = {
+        id: message.id,
+        start: Number(message.start) || 0,
+        end: Number(message.end) || 0,
+        text,
+        final: Boolean(message.final),
+      };
+      const last = state.drafts[state.drafts.length - 1];
+      if (last && entry.id !== undefined && last.id === entry.id) {
+        state.drafts[state.drafts.length - 1] = entry;
+      } else {
+        state.drafts.push(entry);
+        if (state.drafts.length > 30) state.drafts.shift();
+      }
       renderDrafts();
     }
   } else if (message.type === 'snapshot') {

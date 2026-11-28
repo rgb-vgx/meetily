@@ -97,6 +97,8 @@ REFINE_DIARIZER = os.environ.get("REFINE_DIARIZER", "pyannote").strip().lower()
 # Live shadow correction: a warm pyannote worker re-checks the last window and
 # relabels older utterances when it disagrees with the streaming diarization.
 PYANNOTE_LIVE = os.environ.get("PYANNOTE_LIVE", "0").lower() not in ("0", "false", "no")
+# Draft chunks are emitted at most this often instead of streaming every delta.
+ASR_DRAFT_INTERVAL_S = float(os.environ.get("ASR_DRAFT_INTERVAL_SECONDS", "8"))
 PYANNOTE_LIVE_SCRIPT = str(ROOT / "pyannote_live.py")
 PYANNOTE_LIVE_WINDOW_S = float(os.environ.get("PYANNOTE_LIVE_WINDOW_SECONDS", "40"))
 PYANNOTE_LIVE_INTERVAL_S = float(os.environ.get("PYANNOTE_LIVE_INTERVAL_SECONDS", "10"))
@@ -1579,7 +1581,7 @@ async def relay_streaming_asr(client_ws, queue, language, prompt):
     await send(remote, {"type": "session.update", "session": session})
 
     started = time.time()
-    state = {"text": "", "start": 0.0}
+    state = {"text": "", "start": 0.0, "id": 0, "sent_at_s": 0.0, "audio_s": 0.0}
 
     async def reader():
         async for raw in remote:
@@ -1595,32 +1597,45 @@ async def relay_streaming_asr(client_ws, queue, language, prompt):
                 if not state["text"]:
                     state["start"] = max(0.0, time.time() - started)
                 state["text"] += delta
-                await send(
-                    client_ws,
-                    {
-                        "type": "partial",
-                        "source": "nemotron",
-                        "start": round(state["start"], 2),
-                        "end": round(max(0.0, time.time() - started), 2),
-                        "text": state["text"].strip(),
-                    },
-                )
-            elif kind.endswith("completed"):
-                text = (event.get("transcript") or state["text"]).strip()
-                state["text"] = ""
-                if text:
-                    # Draft as a finished chunk: the UI shows it once, not as a
-                    # live typewriter feed.
+                now = time.time()
+                # Throttle by audio time, not wall time: uploads stream faster
+                # than realtime and would otherwise produce a single burst.
+                if state["audio_s"] - state["sent_at_s"] >= ASR_DRAFT_INTERVAL_S:
+                    state["sent_at_s"] = state["audio_s"]
+                    print(f"[stream_asr] draft id={state['id']} audio={state['audio_s']:.1f}s "
+                          f"chars={len(state['text'])}", flush=True)
                     await send(
                         client_ws,
                         {
                             "type": "draft",
+                            "id": state["id"],
+                            "source": "nemotron",
+                            "start": round(state["start"], 2),
+                            "end": round(now - started, 2),
+                            "text": state["text"].strip(),
+                            "final": False,
+                        },
+                    )
+            elif kind.endswith("completed"):
+                text = (event.get("transcript") or state["text"]).strip()
+                state["text"] = ""
+                print(f"[stream_asr] completed id={state['id']} audio={state['audio_s']:.1f}s "
+                      f"chars={len(text)}", flush=True)
+                if text:
+                    await send(
+                        client_ws,
+                        {
+                            "type": "draft",
+                            "id": state["id"],
                             "source": "nemotron",
                             "start": round(state["start"], 2),
                             "end": round(max(0.0, time.time() - started), 2),
                             "text": text,
+                            "final": True,
                         },
                     )
+                state["id"] += 1
+                state["sent_at_s"] = state["audio_s"]
                 state["start"] = max(0.0, time.time() - started)
             elif kind == "error":
                 print(
@@ -1634,6 +1649,7 @@ async def relay_streaming_asr(client_ws, queue, language, prompt):
             frames = await queue.get()
             if frames is None:
                 break
+            state["audio_s"] += float(frames.size) / 16000.0
             pcm16 = (np.clip(frames, -1.0, 1.0) * 32767).astype("<i2").tobytes()
             try:
                 await remote.send(pcm16)
