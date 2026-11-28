@@ -32,6 +32,13 @@ let diagnosticsTimer = null;
 let demoMode = false;
 let demoAudioStarted = false;
 let demoTimer = null;
+let uploadMode = false;
+let uploadStarted = false;
+let uploadSamples = null;
+let uploadOffset = 0;
+let uploadTimer = null;
+let uploadSpeed = 2;
+let uploadWaitTimer = null;
 
 let ws = null;
 let audioContext = null;
@@ -244,6 +251,7 @@ function handleMessage(message) {
       );
       maybeStartAudio();
       maybeStartDemo();
+      maybeStartUpload();
     } else if (message.stage === 'summarizing') {
       setStatus('Đang tạo biên bản…');
     } else if (message.stage === 'refining') {
@@ -254,6 +262,7 @@ function handleMessage(message) {
         setStatus(demoMode ? 'Starting demo…' : 'Listening… (diarization only)');
         maybeStartAudio();
         maybeStartDemo();
+        maybeStartUpload();
       }
       setError(message.message || '');
     }
@@ -369,7 +378,7 @@ function connectSocket(language) {
 }
 
 function maybeStartAudio() {
-  if (demoMode) return;
+  if (demoMode || uploadMode) return;
   if (audioStarted || !ws || ws.readyState !== WebSocket.OPEN) return;
   if (state.ready.size < 2 && !state.whisperSkipped) return;
   audioStarted = true;
@@ -476,6 +485,117 @@ function waitForTranscriptThenSummary() {
     setTimeout(tick, 500);
   };
   setTimeout(tick, 500);
+}
+
+async function decodeFileTo16k(file) {
+  const buffer = await file.arrayBuffer();
+  const decoded = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(buffer);
+  if (decoded.sampleRate === 16000) {
+    return decoded.getChannelData(0);
+  }
+  const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+  const source = offline.createBufferSource();
+  source.buffer = decoded;
+  source.connect(offline.destination);
+  source.start();
+  const rendered = await offline.startRendering();
+  return rendered.getChannelData(0);
+}
+
+async function startUpload(file) {
+  if (ws || audioStarted) stop(false);
+  resetSession();
+  setError('');
+  setStatus(`Đang đọc ${file.name}…`);
+  let samples;
+  try {
+    samples = await decodeFileTo16k(file);
+  } catch (error) {
+    setError(`Không đọc được audio: ${error.message || error}`);
+    setStatus('Upload lỗi', true);
+    return;
+  }
+  if (!samples || samples.length < 1600) {
+    setError('File quá ngắn hoặc không có âm thanh.');
+    setStatus('Upload lỗi', true);
+    return;
+  }
+  uploadMode = true;
+  uploadStarted = false;
+  uploadSamples = samples;
+  uploadOffset = 0;
+  $('start').disabled = true;
+  $('demo').disabled = true;
+  $('upload').disabled = true;
+  $('stop').disabled = false;
+  setStatus(`File: 00:00 / ${formatTime(samples.length / 16000)}`);
+  connectSocket($('language').value);
+}
+
+function maybeStartUpload() {
+  if (!uploadMode || uploadStarted || !ws || ws.readyState !== WebSocket.OPEN) return;
+  if (state.ready.size < 2 && !state.whisperSkipped) return;
+  uploadStarted = true;
+  state.startedAt = performance.now();
+  startTimer();
+  startDiagnostics();
+
+  uploadTimer = setInterval(() => {
+    if (!uploadMode || !ws || ws.readyState !== WebSocket.OPEN) {
+      clearInterval(uploadTimer);
+      uploadTimer = null;
+      return;
+    }
+    const total = uploadSamples.length;
+    const step = 1600 * uploadSpeed;
+    const end = Math.min(uploadOffset + step, total);
+    ws.send(uploadSamples.slice(uploadOffset, end).buffer);
+    state.bytesSent += (end - uploadOffset) * 4;
+    uploadOffset = end;
+    setStatus(`File: ${formatTime(uploadOffset / 16000)} / ${formatTime(total / 16000)}`);
+    if (uploadOffset >= total) {
+      clearInterval(uploadTimer);
+      uploadTimer = null;
+      setStatus('File xong — chờ transcript…');
+      waitForUploadTranscript();
+    }
+  }, 100);
+}
+
+function waitForUploadTranscript() {
+  const started = performance.now();
+  const tick = () => {
+    if (!uploadMode) return;
+    const idle = performance.now() - (state.lastAsrAt || 0);
+    const waited = performance.now() - started;
+    if ((state.asr.length > 0 && idle > 4000) || waited > 15000) {
+      if (state.asr.length === 0) {
+        setError('File không tạo được transcript; kiểm tra log server.');
+      }
+      stop(true);
+      setStatus('Đang refine + tạo biên bản…');
+      return;
+    }
+    uploadWaitTimer = setTimeout(tick, 500);
+  };
+  uploadWaitTimer = setTimeout(tick, 500);
+}
+
+function finishUpload(statusText) {
+  if (uploadTimer) {
+    clearInterval(uploadTimer);
+    uploadTimer = null;
+  }
+  if (uploadWaitTimer) {
+    clearTimeout(uploadWaitTimer);
+    uploadWaitTimer = null;
+  }
+  uploadMode = false;
+  uploadStarted = false;
+  uploadSamples = null;
+  uploadOffset = 0;
+  $('upload').disabled = false;
+  setStatus(statusText || 'Upload xong');
 }
 
 function showSummary(content, model, provider) {
@@ -623,6 +743,8 @@ function updateDiagnostics() {
 
   if (
     state.startedAt &&
+    !uploadMode &&
+    !demoMode &&
     state.bytesSent === 0 &&
     performance.now() - state.startedAt > 4000 &&
     !state.pointedAtNoAudio
@@ -693,6 +815,23 @@ function stop(sendStop = true) {
   stopDemoPlayback();
   demoMode = false;
   demoAudioStarted = false;
+  if (uploadTimer) {
+    clearInterval(uploadTimer);
+    uploadTimer = null;
+  }
+  if (uploadWaitTimer) {
+    clearTimeout(uploadWaitTimer);
+    uploadWaitTimer = null;
+  }
+  const wasUploading = uploadMode;
+  uploadMode = false;
+  uploadStarted = false;
+  uploadSamples = null;
+  uploadOffset = 0;
+  $('upload').disabled = false;
+  if (wasUploading && !sendStop) {
+    setStatus('Upload dừng');
+  }
   stopTimer();
   stopDiagnostics();
   $('meter-fill').style.width = '0%';
@@ -705,6 +844,15 @@ function stop(sendStop = true) {
 $('start').addEventListener('click', start);
 $('stop').addEventListener('click', () => stop(true));
 $('demo').addEventListener('click', startDemo);
+$('upload').addEventListener('click', () => $('upload-file').click());
+$('upload-file').addEventListener('change', (event) => {
+  const file = event.target.files && event.target.files[0];
+  event.target.value = '';
+  if (file) void startUpload(file);
+});
+$('upload-speed').addEventListener('change', (event) => {
+  uploadSpeed = Number(event.target.value) || 2;
+});
 $('copy-summary').addEventListener('click', async () => {
   const text = $('summary-content').textContent || '';
   try {
