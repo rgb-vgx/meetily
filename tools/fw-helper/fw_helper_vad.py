@@ -108,6 +108,16 @@ def is_bad_text(text: str) -> bool:
         return True
     if len(words) >= 5 and len(set(words)) / len(words) < 0.25:
         return True
+    # Whisper loops on noise, e.g. "Ngoại truyền thông tin" repeated 3×.
+    for size in (2, 3, 4):
+        span = size * 3
+        for index in range(0, len(words) - span + 1):
+            first = words[index : index + size]
+            if (
+                first == words[index + size : index + 2 * size]
+                and first == words[index + 2 * size : index + span]
+            ):
+                return True
     return False
 
 

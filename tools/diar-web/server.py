@@ -115,7 +115,7 @@ OFFLINE_TIMEOUT = int(os.environ.get("OFFLINE_TIMEOUT", "600"))
 ENROLLMENTS_FILE = os.environ.get(
     "ENROLLMENTS_FILE", str(ROOT / "enrollments.json")
 )
-ENROLL_THRESHOLD = float(os.environ.get("ENROLL_THRESHOLD", "0.45"))
+ENROLL_THRESHOLD = float(os.environ.get("ENROLL_THRESHOLD", "0.50"))
 ENROLL_MARGIN = float(os.environ.get("ENROLL_MARGIN", "0.08"))
 ENROLLMENTS = EnrollmentStore(ENROLLMENTS_FILE)
 AUTO_SUMMARY_AFTER_STOP = os.environ.get("AUTO_SUMMARY_AFTER_STOP", "1").lower() not in (
