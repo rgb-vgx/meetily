@@ -1022,7 +1022,7 @@ class PyannoteLiveWorker:
         self.proc = None
 
 
-async def pyannote_live_loop(state, audio, dirty, stopped, expected_speakers=None):
+async def pyannote_live_loop(state, audio, dirty, stopped):
     worker = PyannoteLiveWorker(SPEAKER_PYTHON, PYANNOTE_LIVE_SCRIPT)
     if not await worker.start():
         print("[pyannote-live] worker unavailable", flush=True)
@@ -1048,7 +1048,7 @@ async def pyannote_live_loop(state, audio, dirty, stopped, expected_speakers=Non
             os.close(fd)
             try:
                 _write_slice_wav(samples, path)
-                segments = await worker.segment(path, start, expected_speakers)
+                segments = await worker.segment(path, start)
             except Exception as error:  # noqa: BLE001
                 print(f"[pyannote-live] window failed: {error}", flush=True)
                 segments = None
@@ -1609,10 +1609,12 @@ async def relay_streaming_asr(client_ws, queue, language, prompt):
                 text = (event.get("transcript") or state["text"]).strip()
                 state["text"] = ""
                 if text:
+                    # Draft as a finished chunk: the UI shows it once, not as a
+                    # live typewriter feed.
                     await send(
                         client_ws,
                         {
-                            "type": "partial",
+                            "type": "draft",
                             "source": "nemotron",
                             "start": round(state["start"], 2),
                             "end": round(max(0.0, time.time() - started), 2),
@@ -1781,7 +1783,7 @@ async def handler(ws, path=None):
         if PYANNOTE_LIVE and Path(SPEAKER_PYTHON).is_file() and Path(PYANNOTE_LIVE_SCRIPT).is_file():
             tasks.append(
                 asyncio.create_task(
-                    pyannote_live_loop(state, audio, dirty, stopped, expected_speakers)
+                    pyannote_live_loop(state, audio, dirty, stopped)
                 )
             )
 

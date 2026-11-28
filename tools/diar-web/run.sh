@@ -70,9 +70,9 @@ export FW_MODEL="${FW_MODEL:-Systran/faster-whisper-large-v3}"
 export HF_TOKEN="${HF_TOKEN:-}"
 # Match the desktop app's longer ASR context; smaller values reduce latency.
 export FW_WINDOW_SECONDS="${FW_WINDOW_SECONDS:-20}"
-# Streaming drafts are disabled: the UI shows finalized transcript only, so
-# skip the extra partial pass (set FW_PARTIAL=1 to bring drafts back).
-export FW_PARTIAL="${FW_PARTIAL:-0}"
+# Provisional draft pass stays on; the UI shows drafts as completed chunks,
+# not as a live stream (set FW_PARTIAL=0 to skip the extra pass).
+export FW_PARTIAL="${FW_PARTIAL:-1}"
 export FW_PARTIAL_MODEL="${FW_PARTIAL_MODEL:-Systran/faster-whisper-small}"
 # After stop, re-diarize the recording with pyannote (known speaker count from
 # the page improves role separation on real meeting audio). Set to "none" to

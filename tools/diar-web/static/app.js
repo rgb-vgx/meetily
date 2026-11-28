@@ -11,6 +11,7 @@ const state = {
   asr: [],
   refined: [],
   partial: null,
+  drafts: [],
   ready: new Set(),
   whisperSkipped: false,
   startedAt: null,
@@ -204,6 +205,29 @@ function renderEntries(container, entries, emptyText) {
   }
 }
 
+function renderDrafts() {
+  const node = $('draft-list');
+  if (!node) return;
+  if (!state.drafts.length) {
+    node.innerHTML = '<div class="empty">Chưa có bản nháp.</div>';
+    return;
+  }
+  node.replaceChildren();
+  for (const draft of state.drafts) {
+    const row = document.createElement('div');
+    row.className = 'draft-row';
+    const time = document.createElement('div');
+    time.className = 'time';
+    time.textContent = formatTime(draft.start || 0);
+    const text = document.createElement('div');
+    text.className = 'text';
+    text.textContent = draft.text;
+    row.append(time, text);
+    node.appendChild(row);
+  }
+  node.scrollTop = node.scrollHeight;
+}
+
 function renderTranscript() {
   const container = $('transcript');
   renderEntries(container, state.asr, 'Chưa có transcript.');
@@ -241,6 +265,13 @@ function handleMessage(message) {
       }
       setError(message.message || '');
     }
+  } else if (message.type === 'draft') {
+    const text = String(message.text || '').trim();
+    if (text) {
+      state.drafts.push({ start: Number(message.start) || 0, end: Number(message.end) || 0, text });
+      if (state.drafts.length > 30) state.drafts.shift();
+      renderDrafts();
+    }
   } else if (message.type === 'snapshot') {
     state.diar = message.diar || [];
     state.asr = message.asr || [];
@@ -249,6 +280,8 @@ function handleMessage(message) {
       state.asr.some((entry) => entry.end >= (state.partial.start || 0))
     ) {
       state.partial = null;
+  state.drafts = [];
+  renderDrafts();
     }
     if (demoMode && state.asr.length !== state.demoAsrCount) {
       state.demoAsrCount = state.asr.length;
@@ -1177,3 +1210,4 @@ $('context').addEventListener('change', () => {
 refreshEnrollments();
 renderTimeline();
 renderTranscript();
+renderDrafts();

@@ -34,6 +34,12 @@
     .block { position:absolute; top:0; height:22px; border-radius:4px; opacity:.85; }
     .axis { display:flex; justify-content:space-between; color:var(--muted); font-size:11px; margin-left:92px; margin-top:2px; }
     .transcript { max-height: 42vh; overflow-y:auto; margin-top:6px; }
+    .draft-list { height: 110px; min-height: 110px; max-height: 110px; overflow-y: auto; margin-top: 8px;
+                  background:#0c1114; border-radius:8px; padding:8px 12px; }
+    .draft-row { display:flex; gap:10px; font-size:13px; color:var(--muted); padding:3px 0; border-bottom:1px solid #1b2329; }
+    .draft-row:last-child { border-bottom:0; }
+    .draft-row .time { width:52px; flex:none; font-variant-numeric: tabular-nums; color:#6f7d86; }
+    .draft-row .text { flex:1; font-style:italic; }
     .utterance { display:flex; gap:10px; padding:6px 0; border-bottom:1px solid #20282e; }
     .utterance:last-child { border-bottom:0; }
     .time { color:var(--muted); font-size:12px; font-variant-numeric: tabular-nums; width:52px; flex:none; }
@@ -114,6 +120,14 @@
     </div>
     <div id="timeline" class="timeline"></div>
     <div id="axis" class="axis" hidden><span>00:00</span><span>00:00</span></div>
+  </div>
+
+  <div class="card" id="draft-card">
+    <div class="row" style="justify-content:space-between">
+      <strong>Nháp (từng đoạn)</strong>
+      <span id="draft-meta" class="status">ASR streaming</span>
+    </div>
+    <div id="draft-list" class="draft-list"><div class="empty">Chưa có bản nháp.</div></div>
   </div>
 
   <div class="card">
