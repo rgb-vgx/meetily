@@ -228,6 +228,10 @@ function renderDrafts() {
   node.scrollTop = node.scrollHeight;
 }
 
+function renderRefined() {
+  renderEntries($('refined-transcript'), state.refined, 'Chưa có bản refined.');
+}
+
 function renderTranscript() {
   const container = $('transcript');
   renderEntries(container, state.asr, 'Chưa có transcript.');
