@@ -94,6 +94,15 @@ ASR_STREAM_URL = os.environ.get("ASR_STREAM_URL", "").strip()
 # Optional second-pass diarization on the recorded file: pyannote with a known
 # speaker count separates meeting voices better than the streaming linker.
 REFINE_DIARIZER = os.environ.get("REFINE_DIARIZER", "pyannote").strip().lower()
+# Live shadow correction: a warm pyannote worker re-checks the last window and
+# relabels older utterances when it disagrees with the streaming diarization.
+PYANNOTE_LIVE = os.environ.get("PYANNOTE_LIVE", "0").lower() not in ("0", "false", "no")
+PYANNOTE_LIVE_SCRIPT = str(ROOT / "pyannote_live.py")
+PYANNOTE_LIVE_WINDOW_S = float(os.environ.get("PYANNOTE_LIVE_WINDOW_SECONDS", "40"))
+PYANNOTE_LIVE_INTERVAL_S = float(os.environ.get("PYANNOTE_LIVE_INTERVAL_SECONDS", "10"))
+PYANNOTE_LIVE_MIN_AGE_S = float(os.environ.get("PYANNOTE_LIVE_MIN_AGE_SECONDS", "15"))
+PYANNOTE_LIVE_MIN_COVERAGE = float(os.environ.get("PYANNOTE_LIVE_MIN_COVERAGE", "0.6"))
+PYANNOTE_LIVE_MIN_MAP = float(os.environ.get("PYANNOTE_LIVE_MIN_MAP", "0.3"))
 
 
 def _default_diarizen_python() -> str:
@@ -218,20 +227,21 @@ ENROLLMENTS = EnrollmentStore(ENROLLMENTS_FILE)
 
 
 def build_session_prompt(context: str) -> str:
-    """Prompt Whisper with the meeting topic and enrolled participant names."""
-    parts = []
+    """Return the optional meeting context typed by the user.
+
+    Automatic word lists (glossary terms, enrolled names) were measured to hurt
+    real recordings: Whisper echoes them instead of transcribing, both through
+    ``hotwords`` (only 2-5 rows survived) and through a long initial prompt.
+    Keep the live prompt short and opt-in; glossary corrections still run on
+    the produced text.
+    """
     context = (context or "").strip()
-    if context:
-        parts.append(f"Cuộc họp: {context}.")
-    names = sorted(ENROLLMENTS.speakers)
-    if names:
-        parts.append("Người tham gia: " + ", ".join(names) + ".")
-    return " ".join(parts).strip()
+    return f"Cuộc họp: {context}." if context else ""
 
 
 def session_hotwords() -> str:
-    names = sorted(ENROLLMENTS.speakers)
-    return " ".join(part for part in (GLOSSARY.hotwords, " ".join(names)) if part)
+    """Kept for callers that explicitly opt into hotwords; empty by default."""
+    return os.environ.get("FW_HOTWORDS", "").strip()
 AUTO_SUMMARY_AFTER_STOP = os.environ.get("AUTO_SUMMARY_AFTER_STOP", "1").lower() not in (
     "0",
     "false",
@@ -867,6 +877,205 @@ def _pyannote_diarize_wav(wav_path: str, num_speakers=None) -> list[dict]:
     return payload.get("segments") or []
 
 
+def _write_slice_wav(samples, path: str) -> None:
+    with wave.open(path, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        clipped = np.clip(np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0), -1.0, 1.0)
+        out.writeframes((clipped * 32767).astype("<i2").tobytes())
+
+
+def _overlap(a_start, a_end, b_start, b_end) -> float:
+    return max(0.0, min(a_end, b_end) - max(a_start, b_start))
+
+
+def _apply_pyannote_correction(state, window_segments, window_start, window_end,
+                               min_age_end, min_coverage, min_map) -> int:
+    """Relabel utterances the pyannote window disagrees with."""
+    diar = state.get("diar") or []
+    identities = sorted(
+        {seg.get("speaker") for seg in diar if seg.get("speaker") is not None},
+        key=str,
+    )
+    if not identities or not window_segments:
+        return 0
+
+    clusters: dict[str, list[dict]] = {}
+    for seg in window_segments:
+        clusters.setdefault(seg["speaker"], []).append(seg)
+
+    mapping: dict[str, object] = {}
+    for cluster, segs in clusters.items():
+        cluster_duration = sum(seg["end"] - seg["start"] for seg in segs)
+        if cluster_duration <= 0:
+            continue
+        best_identity = None
+        best_overlap = 0.0
+        for identity in identities:
+            total = 0.0
+            for seg in segs:
+                for ref in diar:
+                    if ref.get("speaker") != identity:
+                        continue
+                    total += _overlap(seg["start"], seg["end"], ref["start"], ref["end"])
+            if total > best_overlap:
+                best_overlap = total
+                best_identity = identity
+        if best_identity is not None and best_overlap / cluster_duration >= min_map:
+            mapping[cluster] = best_identity
+
+    if not mapping:
+        return 0
+
+    names = {
+        seg.get("speaker"): seg.get("speaker_name")
+        for seg in diar
+        if seg.get("speaker") is not None
+    }
+    changed = 0
+    for entry in state.get("asr", []):
+        if float(entry["end"]) > min_age_end:
+            continue
+        if float(entry["end"]) <= window_start or float(entry["start"]) >= window_end:
+            continue
+        duration = float(entry["end"]) - float(entry["start"])
+        if duration <= 0:
+            continue
+        weights: dict[object, float] = {}
+        for seg in window_segments:
+            identity = mapping.get(seg["speaker"])
+            if identity is None:
+                continue
+            overlap = _overlap(entry["start"], entry["end"], seg["start"], seg["end"])
+            if overlap > 0:
+                weights[identity] = weights.get(identity, 0.0) + overlap
+        if not weights:
+            continue
+        identity, covered = max(weights.items(), key=lambda item: item[1])
+        if covered / duration >= min_coverage and identity != entry.get("speaker"):
+            entry["speaker"] = identity
+            entry["speaker_name"] = names.get(identity)
+            entry["pyannote_fixed"] = True
+            changed += 1
+    return changed
+
+
+class PyannoteLiveWorker:
+    def __init__(self, python: str, script: str) -> None:
+        self.python = python
+        self.script = script
+        self.proc = None
+        self._last_id = 0
+
+    async def start(self) -> bool:
+        if not Path(self.python).is_file() or not Path(self.script).is_file():
+            return False
+        self.proc = await asyncio.create_subprocess_exec(
+            self.python,
+            self.script,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            line = await asyncio.wait_for(self.proc.stdout.readline(), timeout=120)
+        except asyncio.TimeoutError:
+            return False
+        return b"ready" in line
+
+    async def segment(self, wav_path: str, offset: float, num_speakers=None):
+        if self.proc is None or self.proc.stdin is None or self.proc.stdout is None:
+            return None
+        self._last_id += 1
+        request = {"id": self._last_id, "audio": wav_path, "offset": offset}
+        if num_speakers:
+            request["num_speakers"] = int(num_speakers)
+        self.proc.stdin.write((json.dumps(request) + "\n").encode())
+        await self.proc.stdin.drain()
+        while True:
+            line = await asyncio.wait_for(self.proc.stdout.readline(), timeout=180)
+            if not line:
+                return None
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if payload.get("id") != self._last_id:
+                continue
+            if payload.get("error"):
+                print(f"[pyannote-live] {payload['error']}", flush=True)
+                return None
+            return payload.get("segments")
+
+    async def close(self) -> None:
+        if self.proc is None:
+            return
+        try:
+            self.proc.terminate()
+            await asyncio.wait_for(self.proc.wait(), timeout=5)
+        except Exception:  # noqa: BLE001
+            try:
+                self.proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        self.proc = None
+
+
+async def pyannote_live_loop(state, audio, dirty, stopped, expected_speakers=None):
+    worker = PyannoteLiveWorker(SPEAKER_PYTHON, PYANNOTE_LIVE_SCRIPT)
+    if not await worker.start():
+        print("[pyannote-live] worker unavailable", flush=True)
+        return
+    print("[pyannote-live] worker ready", flush=True)
+    import tempfile
+
+    try:
+        while not stopped.is_set():
+            try:
+                await asyncio.wait_for(stopped.wait(), timeout=PYANNOTE_LIVE_INTERVAL_S)
+                break
+            except asyncio.TimeoutError:
+                pass
+            now = audio.latest_time
+            if now < PYANNOTE_LIVE_WINDOW_S * 0.5:
+                continue
+            start = max(0.0, now - PYANNOTE_LIVE_WINDOW_S)
+            samples = audio.slice(start, now)
+            if samples is None or samples.size < 16000 * 5:
+                continue
+            fd, path = tempfile.mkstemp(prefix="pyannote-live-", suffix=".wav")
+            os.close(fd)
+            try:
+                _write_slice_wav(samples, path)
+                segments = await worker.segment(path, start, expected_speakers)
+            except Exception as error:  # noqa: BLE001
+                print(f"[pyannote-live] window failed: {error}", flush=True)
+                segments = None
+            finally:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+            if not segments:
+                continue
+            changed = _apply_pyannote_correction(
+                state,
+                segments,
+                start,
+                now,
+                now - PYANNOTE_LIVE_MIN_AGE_S,
+                PYANNOTE_LIVE_MIN_COVERAGE,
+                PYANNOTE_LIVE_MIN_MAP,
+            )
+            if changed:
+                print(f"[pyannote-live] relabeled {changed} rows "
+                      f"({start:.0f}-{now:.0f}s)", flush=True)
+                dirty.set()
+    finally:
+        await worker.close()
+
+
 async def refine_session(ws, state, audio_path, language, prompt="", expected_speakers=None):
     """Run a slower offline ASR pass on the recorded audio."""
     if not OFFLINE_REFINE or audio_path is None or not Path(audio_path).is_file():
@@ -907,8 +1116,6 @@ async def refine_session(ws, state, audio_path, language, prompt="", expected_sp
         OFFLINE_COMPUTE,
         "--prompt",
         prompt or "",
-        "--hotwords",
-        session_hotwords(),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -1540,9 +1747,6 @@ async def handler(ws, path=None):
 
         if Path(WHISPER_BIN).exists():
             whisper_env = dict(os.environ)
-            hotwords = session_hotwords()
-            if hotwords and not whisper_env.get("FW_HOTWORDS"):
-                whisper_env["FW_HOTWORDS"] = hotwords
             if session_prompt and not whisper_env.get("FW_PROMPT"):
                 whisper_env["FW_PROMPT"] = session_prompt
             if ASR_STREAM_URL:
@@ -1573,6 +1777,13 @@ async def handler(ws, path=None):
 
         if not procs:
             raise RuntimeError("no helpers available; build them with tools/diar-web/run.sh")
+
+        if PYANNOTE_LIVE and Path(SPEAKER_PYTHON).is_file() and Path(PYANNOTE_LIVE_SCRIPT).is_file():
+            tasks.append(
+                asyncio.create_task(
+                    pyannote_live_loop(state, audio, dirty, stopped, expected_speakers)
+                )
+            )
 
         if SPEAKER_LINKER:
             embed_client = EmbeddingClient(

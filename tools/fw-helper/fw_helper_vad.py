@@ -62,6 +62,9 @@ VAD_OPTIONS = VadOptions(
     max_speech_duration_s=30,
 )
 INITIAL_PROMPT = os.environ.get("FW_PROMPT", "").strip()
+# Measured on real meeting audio: faster-whisper echoes this list instead of
+# transcribing (2-5 rows survive on a 120 s clip), so the server no longer sets
+# it. Keep it only for experiments via FW_HOTWORDS.
 HOTWORDS = os.environ.get("FW_HOTWORDS", "").strip()
 HOTWORDS_FILE = os.environ.get("FW_HOTWORDS_FILE", "").strip()
 if HOTWORDS_FILE:

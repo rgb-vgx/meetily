@@ -15,7 +15,13 @@ WEB = Path(__file__).resolve().parent
 sys.path.insert(0, str(WEB))
 
 from audio_ring import AudioRing  # noqa: E402
-from server import _f32_to_wav, _transcript_text, build_session_prompt, merge_speakers  # noqa: E402
+from server import (  # noqa: E402
+    _apply_pyannote_correction,
+    _f32_to_wav,
+    _transcript_text,
+    build_session_prompt,
+    merge_speakers,
+)
 from enrollment import EnrollmentStore  # noqa: E402
 from glossary import Glossary  # noqa: E402
 from speaker_linker import LinkerConfig, SpeakerLinker  # noqa: E402
@@ -254,6 +260,40 @@ class DiarizeFileTests(unittest.TestCase):
         finally:
             os.unlink(f32_path)
             os.unlink(wav_path)
+
+
+class PyannoteCorrectionTests(unittest.TestCase):
+    def test_relabels_disagreeing_row(self):
+        state = {
+            "diar": [
+                {"start": 0.0, "end": 10.0, "speaker": 1, "speaker_name": "A"},
+                {"start": 10.0, "end": 20.0, "speaker": 2, "speaker_name": "B"},
+            ],
+            "asr": [
+                {"start": 12.0, "end": 18.0, "speaker": 1, "speaker_name": "A", "text": "hi"},
+            ],
+        }
+        window = [
+            {"start": 11.0, "end": 19.0, "speaker": "SPEAKER_00"},
+        ]
+        changed = _apply_pyannote_correction(
+            state, window, 10.0, 20.0, min_age_end=25.0, min_coverage=0.6, min_map=0.3
+        )
+        self.assertEqual(changed, 1)
+        self.assertEqual(state["asr"][0]["speaker"], 2)
+        self.assertEqual(state["asr"][0]["speaker_name"], "B")
+
+    def test_keeps_row_when_cluster_cannot_be_mapped(self):
+        state = {
+            "diar": [{"start": 0.0, "end": 10.0, "speaker": 1}],
+            "asr": [{"start": 1.0, "end": 2.0, "speaker": 1, "text": "hi"}],
+        }
+        window = [{"start": 30.0, "end": 35.0, "speaker": "SPEAKER_00"}]
+        changed = _apply_pyannote_correction(
+            state, window, 0.0, 40.0, min_age_end=99.0, min_coverage=0.6, min_map=0.3
+        )
+        self.assertEqual(changed, 0)
+        self.assertEqual(state["asr"][0]["speaker"], 1)
 
 
 class LinkerTests(unittest.TestCase):

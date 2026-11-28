@@ -77,6 +77,10 @@ export FW_PARTIAL_MODEL="${FW_PARTIAL_MODEL:-Systran/faster-whisper-small}"
 # the page improves role separation on real meeting audio). Set to "none" to
 # keep the live Nemotron segments in the refined transcript.
 export REFINE_DIARIZER="${REFINE_DIARIZER:-pyannote}"
+# Optional live shadow correction: a warm pyannote worker relabels older
+# utterances when it disagrees with the streaming diarization. Off by default
+# until it has been validated on real recordings.
+export PYANNOTE_LIVE="${PYANNOTE_LIVE:-0}"
 # Applied only to the NeMo helper (it bundles an older libstdc++ that must not
 # leak into whisper-helper).
 export DIAR_LD_LIBRARY_PATH="$NEMO_PREFIX/lib"

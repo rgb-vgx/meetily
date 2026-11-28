@@ -335,6 +335,32 @@ rồi merge lại với transcript offline.
 Demo 5 giọng: live merge ra 4 speaker, refined sau pyannote ra đúng 5. Thời gian
 pyannote cho 14 phút audio: ~35 s, chạy sau khi ASR offline xong nên không ảnh hưởng live.
 
+### 10.13. Prompt/hotwords làm hỏng ASR; sửa và đo lại
+
+Trong lúc thử live pyannote, phát hiện lỗi lớn: `hotwords` của faster-whisper làm model
+**đọc lại danh sách từ** thay vì transcribe. Trên cùng một đoạn 120 s:
+
+| Cấu hình | Số dòng ASR | Nội dung |
+|---|---|---|
+| Không prompt/hotwords | 19 | đúng |
+| Chỉ hotwords (glossary) | 5 | "Ollama diarization GPU API…" |
+| Prompt dài (glossary + tên) | 6 | đọc lại "Người tham gia, Trọng." |
+| Prompt ngắn (chỉ tên) | 10 | đúng nhưng mất câu |
+
+Đã sửa: bỏ `hotwords`, prompt chỉ còn phần "Ngữ cảnh cuộc họp" do người dùng tự nhập;
+glossary vẫn được áp dụng như post-correction trên text. Đây có thể là nguyên nhân chính
+khiến transcript thật trước đây thiếu câu/sai.
+
+### 10.14. Live pyannote shadow correction (prototype)
+
+Worker pyannote nạp sẵn, mỗi 10 s chạy trên cửa sổ 40 s (~1.0–1.4 s/window), map cluster
+về identity Nemotron theo overlap thời gian, rồi sửa nhãn các câu cũ hơn 15 s khi
+pyannote đồng ý ≥60%. Bật bằng `PYANNOTE_LIVE=1` (mặc định tắt).
+
+Test trên đoạn 120 s của bản ghi thật: transcript đúng nội dung sau khi bỏ prompt/hotwords,
+4 lượt relabel chạy trong lúc stream, tổng 10 dòng được pyannote xác nhận/sửa. Cần đo thêm
+độ chính xác (đối chiếu tay) trước khi bật mặc định.
+
 ## 11. Khuyến nghị cập nhật
 
 1. **P0**: xây gold set thật + annotation entity/action; cross-session enrollment với 2–3 mẫu/người.
