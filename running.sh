@@ -88,7 +88,7 @@ NEMO_BIN="${NEMO_SPEECH_BIN:-$HOME/.local/share/nemo-speech/bin/nemo-speech}"
 if [[ -z "${NEMO_ASR_GGUF:-}" ]]; then
   NEMO_ASR_GGUF="$(ls "$HOME"/.cache/nemo-speech/models/nvidia/nemotron-3.5-asr-streaming-0.6b/*/*.q8_0.gguf 2>/dev/null | head -1 || true)"
 fi
-if [[ "${NEMO_ASR_STREAM:-1}" == "1" && -x "$NEMO_BIN" && -n "${NEMO_ASR_GGUF:-}" ]]; then
+if [[ "${NEMO_ASR_STREAM:-0}" == "1" && -x "$NEMO_BIN" && -n "${NEMO_ASR_GGUF:-}" ]]; then
   NEMO_ASR_PORT="${NEMO_ASR_PORT:-8092}"
   if ! ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":${NEMO_ASR_PORT}$"; then
     log "starting nemo-speech ASR stream on 127.0.0.1:$NEMO_ASR_PORT"

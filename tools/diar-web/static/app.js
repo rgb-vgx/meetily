@@ -39,7 +39,6 @@ let uploadOffset = 0;
 let uploadTimer = null;
 let uploadSpeed = 2;
 let uploadWaitTimer = null;
-let partialClearTimer = null;
 
 let ws = null;
 let audioContext = null;
@@ -212,26 +211,6 @@ function renderTranscript() {
   container.scrollTop = container.scrollHeight;
 }
 
-function renderDraft() {
-  const node = $('draft-text');
-  if (!node) return;
-  const partial = state.partial;
-  const text = partial && partial.text ? partial.text : 'Chưa có bản nháp.';
-  // Keep the pane bounded; a runaway draft must not resize the page.
-  node.textContent = text.length > 2000 ? text.slice(-2000) : text;
-  node.scrollTop = node.scrollHeight;
-  const meta = $('draft-meta');
-  if (meta) {
-    meta.textContent = partial && partial.text
-      ? `ASR streaming · ${formatTime(partial.start || 0)}`
-      : 'ASR streaming';
-  }
-}
-
-function renderRefined() {
-  renderEntries($('refined-transcript'), state.refined, 'Chưa có bản refined.');
-}
-
 function handleMessage(message) {
   if (message.type === 'status') {
     if (message.stage === 'starting') {
@@ -262,23 +241,6 @@ function handleMessage(message) {
       }
       setError(message.message || '');
     }
-  } else if (message.type === 'partial') {
-    const next = message.text ? { ...message, type: 'partial' } : null;
-    state.partial = next;
-    if (partialClearTimer) {
-      clearTimeout(partialClearTimer);
-      partialClearTimer = null;
-    }
-    if (next) {
-      // Drafts stop updating on silence; do not leave stale text on screen.
-      partialClearTimer = setTimeout(() => {
-        if (state.partial === next) {
-          state.partial = null;
-          renderDraft();
-        }
-      }, 6000);
-    }
-    renderDraft();
   } else if (message.type === 'snapshot') {
     state.diar = message.diar || [];
     state.asr = message.asr || [];
@@ -287,7 +249,6 @@ function handleMessage(message) {
       state.asr.some((entry) => entry.end >= (state.partial.start || 0))
     ) {
       state.partial = null;
-      renderDraft();
     }
     if (demoMode && state.asr.length !== state.demoAsrCount) {
       state.demoAsrCount = state.asr.length;
@@ -299,7 +260,6 @@ function handleMessage(message) {
     state.refined = message.asr || [];
     if (state.partial) {
       state.partial = null;
-      renderDraft();
     }
     if (Array.isArray(message.diar) && message.diar.length) {
       state.diar = message.diar;
@@ -359,7 +319,6 @@ function resetSession() {
   $('summary-meta').textContent = '';
   renderTimeline();
   renderTranscript();
-  renderDraft();
 }
 
 function clearDemoTimer() {
@@ -871,7 +830,6 @@ function stop(sendStop = true) {
 
   state.startedAt = null;
   state.partial = null;
-  renderDraft();
   clearDemoTimer();
   stopDemoPlayback();
   demoMode = false;
@@ -1219,4 +1177,3 @@ $('context').addEventListener('change', () => {
 refreshEnrollments();
 renderTimeline();
 renderTranscript();
-renderDraft();
