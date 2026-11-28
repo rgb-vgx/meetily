@@ -39,6 +39,7 @@ let uploadOffset = 0;
 let uploadTimer = null;
 let uploadSpeed = 2;
 let uploadWaitTimer = null;
+let partialClearTimer = null;
 
 let ws = null;
 let audioContext = null;
@@ -211,8 +212,8 @@ function renderEntries(container, entries, emptyText, partial = null) {
     who.className = 'who';
     const badge = document.createElement('span');
     badge.className = 'badge';
-    badge.textContent = '…';
-    badge.title = 'Bản nháp: Whisper đang nghe phần chưa chốt';
+    badge.textContent = 'nháp';
+    badge.title = 'Bản nháp từ ASR streaming; câu chính thức sẽ thay thế khi cửa sổ 20 s chốt';
     who.appendChild(badge);
 
     const text = document.createElement('div');
@@ -267,7 +268,22 @@ function handleMessage(message) {
       setError(message.message || '');
     }
   } else if (message.type === 'partial') {
-    state.partial = message.text ? { ...message, type: 'partial' } : null;
+    const next = message.text ? { ...message, type: 'partial' } : null;
+    state.partial = next;
+    if (partialClearTimer) {
+      clearTimeout(partialClearTimer);
+      partialClearTimer = null;
+    }
+    if (next) {
+      // Drafts that stop updating (silence, or the final window already
+      // closed) should not linger at the bottom of the transcript.
+      partialClearTimer = setTimeout(() => {
+        if (state.partial === next) {
+          state.partial = null;
+          renderTranscript();
+        }
+      }, 6000);
+    }
     renderTranscript();
   } else if (message.type === 'snapshot') {
     state.diar = message.diar || [];
@@ -286,6 +302,10 @@ function handleMessage(message) {
     renderTranscript();
   } else if (message.type === 'refined') {
     state.refined = message.asr || [];
+    if (state.partial) {
+      state.partial = null;
+      renderTranscript();
+    }
     if (Array.isArray(message.diar) && message.diar.length) {
       state.diar = message.diar;
       renderTimeline();
@@ -854,6 +874,8 @@ function stop(sendStop = true) {
   }
 
   state.startedAt = null;
+  state.partial = null;
+  renderTranscript();
   clearDemoTimer();
   stopDemoPlayback();
   demoMode = false;
