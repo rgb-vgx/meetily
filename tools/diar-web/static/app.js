@@ -10,6 +10,7 @@ const state = {
   diar: [],
   asr: [],
   refined: [],
+  partial: null,
   ready: new Set(),
   whisperSkipped: false,
   startedAt: null,
@@ -137,14 +138,14 @@ function renderTimeline() {
   axis.lastElementChild.textContent = formatTime(duration);
 }
 
-function renderEntries(container, entries, emptyText) {
+function renderEntries(container, entries, emptyText, partial = null) {
   const nearBottom =
     container.scrollTop + container.clientHeight >= container.scrollHeight - 40;
 
   container.replaceChildren();
   const sorted = [...entries].sort((a, b) => a.start - b.start);
 
-  if (sorted.length === 0) {
+  if (sorted.length === 0 && !partial) {
     const empty = document.createElement('div');
     empty.className = 'empty';
     empty.textContent = emptyText;
@@ -191,13 +192,37 @@ function renderEntries(container, entries, emptyText) {
     container.appendChild(row);
   }
 
+  if (partial) {
+    const row = document.createElement('div');
+    row.className = 'utterance partial';
+
+    const time = document.createElement('div');
+    time.className = 'time';
+    time.textContent = formatTime(partial.start);
+
+    const who = document.createElement('div');
+    who.className = 'who';
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = '…';
+    badge.title = 'Bản nháp: Whisper đang nghe phần chưa chốt';
+    who.appendChild(badge);
+
+    const text = document.createElement('div');
+    text.className = 'text';
+    text.textContent = partial.text;
+
+    row.append(time, who, text);
+    container.appendChild(row);
+  }
+
   if (nearBottom) {
     container.scrollTop = container.scrollHeight;
   }
 }
 
 function renderTranscript() {
-  renderEntries($('transcript'), state.asr, 'Chưa có transcript.');
+  renderEntries($('transcript'), state.asr, 'Chưa có transcript.', state.partial);
 }
 
 function renderRefined() {
@@ -232,9 +257,18 @@ function handleMessage(message) {
       }
       setError(message.message || '');
     }
+  } else if (message.type === 'partial') {
+    state.partial = message.text ? { ...message, type: 'partial' } : null;
+    renderTranscript();
   } else if (message.type === 'snapshot') {
     state.diar = message.diar || [];
     state.asr = message.asr || [];
+    if (
+      state.partial &&
+      state.asr.some((entry) => entry.end >= (state.partial.start || 0))
+    ) {
+      state.partial = null;
+    }
     if (demoMode && state.asr.length !== state.demoAsrCount) {
       state.demoAsrCount = state.asr.length;
       state.lastAsrAt = performance.now();
@@ -272,6 +306,7 @@ function resetSession() {
   state.diar = [];
   state.asr = [];
   state.refined = [];
+  state.partial = null;
   state.ready.clear();
   state.whisperSkipped = false;
   state.bytesSent = 0;

@@ -23,12 +23,20 @@ def main() -> int:
     parser.add_argument("--audio", required=True)
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--device", default=os.environ.get("PYANNOTE_DIARIZATION_DEVICE", "cuda"))
+    parser.add_argument("--num-speakers", type=int, default=None,
+                        help="Known speaker count; avoids clustering mistakes")
+    parser.add_argument("--clustering-threshold", type=float, default=None,
+                        help="Agglomerative clustering threshold (higher splits more)")
     args = parser.parse_args()
 
     from pyannote.audio import Pipeline
 
     token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_TOKEN") or None
     pipeline = Pipeline.from_pretrained(args.model, token=token)
+    if args.clustering_threshold is not None:
+        pipeline = pipeline.instantiate(
+            {"clustering": {"threshold": float(args.clustering_threshold)}}
+        )
 
     import torch
 
@@ -38,7 +46,7 @@ def main() -> int:
         else:
             pipeline.to(torch.device(args.device))
 
-    result = pipeline(args.audio)
+    result = pipeline(args.audio, num_speakers=args.num_speakers)
     # pyannote.audio 4.x returns DiarizeOutput; 3.x returns an Annotation.
     annotation = getattr(result, "speaker_diarization", None)
     if annotation is None:

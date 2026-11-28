@@ -45,6 +45,13 @@ WINDOW_CUT_FRAME = int(0.16 * SR)
 # Carry the tail of the previous window as a prompt: Whisper keeps cross-window
 # context without condition_on_previous_text looping on itself.
 CONTEXT_TAIL_CHARS = int(os.environ.get("FW_CONTEXT_TAIL_CHARS", "120"))
+# Provisional pass: transcribe the unfinished tail of the buffer so the UI can
+# show interim text while the 20 s window is still filling. Finals replace it.
+PARTIAL = os.environ.get("FW_PARTIAL", "1").lower() not in ("0", "false", "no")
+PARTIAL_INTERVAL = int(float(os.environ.get("FW_PARTIAL_INTERVAL_SECONDS", "3.0")) * SR)
+PARTIAL_WINDOW = int(float(os.environ.get("FW_PARTIAL_WINDOW_SECONDS", "4.0")) * SR)
+PARTIAL_MIN = int(float(os.environ.get("FW_PARTIAL_MIN_SECONDS", "1.5")) * SR)
+PARTIAL_MIN_RMS = float(os.environ.get("FW_PARTIAL_MIN_RMS", "0.004"))
 MODEL_ID = os.environ.get("FW_MODEL", "kiendt/PhoWhisper-large-ct2")
 DEVICE = os.environ.get("FW_DEVICE", "cuda")
 COMPUTE = os.environ.get("FW_COMPUTE", "float16")
@@ -300,6 +307,52 @@ def main():
         if accepted_texts:
             prev_tail = " ".join(accepted_texts)[-CONTEXT_TAIL_CHARS:].strip()
 
+    def transcribe_partial(samples, start_sample):
+        """Cheap provisional pass over the unfinished tail; no state mutation."""
+        if not PARTIAL or len(samples) < PARTIAL_MIN:
+            return
+        window = samples[-PARTIAL_WINDOW:]
+        rms = float(np.sqrt(np.mean(np.square(window, dtype=np.float64))))
+        if rms < PARTIAL_MIN_RMS:
+            return
+        window = normalize_level(window)
+        if len(window) < SR:
+            window = np.pad(window, (0, SR - len(window)))
+        try:
+            segments, _ = model.transcribe(
+                window,
+                language=language,
+                vad_filter=False,
+                beam_size=1,
+                initial_prompt=build_prompt(),
+                hotwords=HOTWORDS or None,
+                condition_on_previous_text=False,
+                word_timestamps=False,
+                no_speech_threshold=0.6,
+                log_prob_threshold=-1.0,
+                compression_ratio_threshold=2.4,
+                temperature=0.0,
+            )
+        except Exception:  # noqa: BLE001 - provisional text is best effort
+            return
+        texts = []
+        for segment in segments:
+            text = segment.text.strip()
+            if not text or is_bad_text(text):
+                continue
+            texts.append(text)
+        if not texts:
+            return
+        base = (start_sample + len(samples) - len(window)) / SR
+        emit(
+            {
+                "type": "partial",
+                "start": round(base, 2),
+                "end": round(base + len(window) / SR, 2),
+                "text": " ".join(texts),
+            }
+        )
+
     def process(final=False):
         nonlocal processed_end, audio, buffer_start
         if len(audio) < int(0.3 * SR):
@@ -369,6 +422,7 @@ def main():
 
 
     stdin = sys.stdin.buffer
+    since_partial = 0
     while True:
         chunk = stdin.read(int(0.2 * SR) * 4)
         if not chunk:
@@ -377,9 +431,13 @@ def main():
         if usable:
             audio = np.concatenate([audio, np.frombuffer(chunk[:usable], dtype="<f4").astype(np.float32)])
             since_vad += usable // 4
+            since_partial += usable // 4
         if since_vad >= VAD_INTERVAL:
             process(final=False)
             since_vad = 0
+        if PARTIAL and since_partial >= PARTIAL_INTERVAL:
+            transcribe_partial(audio, buffer_start)
+            since_partial = 0
         if len(audio) > MAX_BUFFER:
             process(final=True)
 

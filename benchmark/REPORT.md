@@ -256,6 +256,19 @@ Thời gian chạy (cùng máy, GPU 12 GB): Nemotron 0.6–6.6 s/clip; pyannote 
 DiariZen 5.6–26.2 s. Lỗi chính của pyannote/DiariZen là **confusion** (gán nhầm speaker)
 chứ không phải miss detection, tức thiếu bước global resolution phù hợp cho clip ngắn.
 
+Thử chỉnh pyannote để giảm confusion, cả hai đều **không cải thiện**:
+
+| Cấu hình | Weighted DER (7 clip) | Ghi chú |
+|---|---|---|
+| Mặc định | 30.67% | |
+| `num_speakers` = số speaker thật | 38.62% | tệ hơn, phân đoạn bị ép theo cluster |
+| clustering threshold 0.7 (= default) | 30.95% (5 clip) | không đổi |
+| clustering threshold 0.8 | 39.38% | gộp bớt speaker, tệ hơn |
+| clustering threshold 0.9 | 60.77% | sụp trên stress10 |
+
+Kết luận: với clip ngắn/nhiều lượt nhanh, pyannote 3.1 cần thay đổi sâu hơn (hoặc dùng
+model khác) chứ không chỉnh threshold; giữ Nemotron làm mặc định.
+
 ### 10.10. Cải tiến ASR live — kết quả đo
 
 Thêm ngữ cảnh cuộc họp (participants/topic) vào `initial_prompt`, nối đuôi câu trước
@@ -272,6 +285,12 @@ trên `vi_3spk_90` với large-v3:
 Kết luận: prompt/tail trung tính trên clip này (giữ lại vì giúp tên riêng và mạch hội thoại),
 còn cắt cửa sổ tại khoảng lặng làm giảm 0.6 pp nên **mặc định tắt** (`FW_WINDOW_CUT=0`),
 chỉ bật sau khi đo trên dữ liệu thật.
+
+**Partial pass (bản nháp realtime)**: helper chạy thêm một lượt `beam_size=1` trên 4 s cuối
+mỗi 3 s và phát `{"type":"partial"}`; UI hiển thị dòng nháp mờ, bản final thay thế khi
+cửa sổ 20 s chốt. Chi phí đo trên `vi_3spk_90` (48 s audio): 8.9 s → 15.8 s wall (1.8×),
+vẫn dưới realtime. Bản nháp sai nhiều hơn final (4 s thiếu ngữ cảnh) nên chỉ dùng để
+người dùng thấy tiến độ, không dùng làm nội dung biên bản.
 
 ## 11. Khuyến nghị cập nhật
 

@@ -369,16 +369,18 @@ def static_response(rel_path: str):
 
 async def process_request(path, request_headers):
     parsed = urlparse(path)
-    if (
+    protected = (
         parsed.path in ("/ws", "/enroll", "/diarize", "/diarize/models")
-        or parsed.path.startswith("/demo/")
-    ):
+        or parsed.path == "/demo/clips"
+        or parsed.path.startswith("/demo/audio/")
+    )
+    if protected:
         if TOKEN and parse_qs(parsed.query).get("token", [""])[0] != TOKEN:
             return (HTTPStatus.FORBIDDEN, [("Content-Type", "text/plain")], b"invalid token")
-        if parsed.path.startswith("/demo/"):
-            return demo_response(parsed.path)
         if parsed.path == "/diarize/models":
             return diarize_models_response()
+        if parsed.path == "/demo/clips" or parsed.path.startswith("/demo/audio/"):
+            return demo_response(parsed.path)
         return None
     return static_response(parsed.path)
 
@@ -732,6 +734,16 @@ async def read_helper(proc, component, state, on_change, ws, ready, linker=None,
                         last = f" last={segments[-1]['start']:.1f}-{segments[-1]['end']:.1f}" if segments else ""
                         print(f"[diar] {len(segments)} segments{last}", flush=True)
                     on_change()
+            elif message_type == "partial":
+                await send(
+                    ws,
+                    {
+                        "type": "partial",
+                        "start": float(message.get("start", 0.0)),
+                        "end": float(message.get("end", 0.0)),
+                        "text": message.get("text", ""),
+                    },
+                )
             elif message_type == "asr":
                 state["asr"].append(
                     {
