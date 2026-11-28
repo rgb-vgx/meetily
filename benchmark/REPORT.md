@@ -318,6 +318,23 @@ whisper large-v3 vẫn là nguồn final (partial của whisper tự tắt khi c
 Đo live qua domain public: partial đầu tiên sau **~0.4 s** audio, 105 delta cho 48 s,
 8 final từ large-v3. Chi phí thêm ~1 GB VRAM; tắt bằng `NEMO_ASR_STREAM=0`.
 
+### 10.12. Re-diarize sau khi họp bằng pyannote
+
+Live vẫn dùng Nemotron streaming, nhưng sau khi stop server chạy thêm một lượt
+pyannote 3.1 trên file ghi âm (dùng ô "Speaker dự kiến" trên UI, `REFINE_DIARIZER=pyannote`)
+rồi merge lại với transcript offline.
+
+Đo trên bản ghi thật 856 s (video họp 6–7 giọng):
+
+| Cách | Speaker | Nhận xét |
+|---|---|---|
+| Nemotron streaming (live) | 8 | lẫn vai giữa giám đốc/nhân viên, MC tách 2 slot |
+| Nemotron v3-offline | 8 | không cải thiện |
+| pyannote, `num_speakers=6` | 6 | vai sạch hơn; giám đốc 459 s, MC/thư ký 115 s, thiết kế 23 s |
+
+Demo 5 giọng: live merge ra 4 speaker, refined sau pyannote ra đúng 5. Thời gian
+pyannote cho 14 phút audio: ~35 s, chạy sau khi ASR offline xong nên không ảnh hưởng live.
+
 ## 11. Khuyến nghị cập nhật
 
 1. **P0**: xây gold set thật + annotation entity/action; cross-session enrollment với 2–3 mẫu/người.

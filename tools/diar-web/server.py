@@ -91,6 +91,9 @@ SPEAKER_BACKEND = os.environ.get("SPEAKER_BACKEND", "auto")
 # Optional nemo-speech realtime endpoint for live draft text, e.g.
 # ws://127.0.0.1:8092/v1/audio/transcriptions/realtime (Nemotron 3.5 streaming).
 ASR_STREAM_URL = os.environ.get("ASR_STREAM_URL", "").strip()
+# Optional second-pass diarization on the recorded file: pyannote with a known
+# speaker count separates meeting voices better than the streaming linker.
+REFINE_DIARIZER = os.environ.get("REFINE_DIARIZER", "pyannote").strip().lower()
 
 
 def _default_diarizen_python() -> str:
@@ -693,6 +696,17 @@ async def read_helper(proc, component, state, on_change, ws, ready, linker=None,
             if message_type == "diar":
                 segments = message.get("segments")
                 if isinstance(segments, list):
+                    raw_ids = sorted(
+                        {
+                            segment.get("speaker")
+                            for segment in segments
+                            if segment.get("speaker") is not None
+                        }
+                    )
+                    if raw_ids != state.get("_raw_ids"):
+                        state["_raw_ids"] = raw_ids
+                        print(f"[diar-raw] identities={raw_ids} segments={len(segments)}",
+                              flush=True)
                     if linker is not None and audio is not None and segments:
                         try:
                             segments = await linker.label(
@@ -834,7 +848,26 @@ async def terminate_helper(proc):
             proc.kill()
 
 
-async def refine_session(ws, state, audio_path, language, prompt=""):
+def _pyannote_diarize_wav(wav_path: str, num_speakers=None) -> list[dict]:
+    """Run pyannote on a 16 kHz WAV and return merged speaker segments."""
+    cmd = [SPEAKER_PYTHON, PYANNOTE_DIARIZATION_SCRIPT, "--audio", wav_path]
+    if num_speakers:
+        cmd += ["--num-speakers", str(int(num_speakers))]
+    proc = subprocess.run(cmd, capture_output=True, timeout=DIARIZE_MODEL_TIMEOUT_S)
+    payload = None
+    for line in proc.stdout.decode("utf-8", "replace").splitlines():
+        if line.startswith("RESULT "):
+            try:
+                payload = json.loads(line[len("RESULT "):])
+            except json.JSONDecodeError:
+                payload = None
+    if payload is None:
+        detail = proc.stderr.decode("utf-8", "replace") or proc.stdout.decode("utf-8", "replace")
+        raise RuntimeError(detail[-400:] or "pyannote returned no result")
+    return payload.get("segments") or []
+
+
+async def refine_session(ws, state, audio_path, language, prompt="", expected_speakers=None):
     """Run a slower offline ASR pass on the recorded audio."""
     if not OFFLINE_REFINE or audio_path is None or not Path(audio_path).is_file():
         return
@@ -942,14 +975,43 @@ async def refine_session(ws, state, audio_path, language, prompt=""):
         )
         return
 
-    refined = merge_speakers({"diar": state["diar"], "asr": entries})["asr"]
+    diar_for_merge = state["diar"]
+    used_second_pass = False
+    if (
+        REFINE_DIARIZER == "pyannote"
+        and Path(SPEAKER_PYTHON).is_file()
+        and Path(PYANNOTE_DIARIZATION_SCRIPT).is_file()
+    ):
+        await send(
+            ws,
+            {"type": "status", "stage": "refining", "component": "rediarize",
+             "message": "re-diarizing with pyannote"},
+        )
+        try:
+            second_pass = await asyncio.to_thread(
+                _pyannote_diarize_wav, str(audio_path), expected_speakers
+            )
+            if second_pass:
+                diar_for_merge = second_pass
+                state["diar"] = second_pass
+                used_second_pass = True
+        except Exception as error:  # noqa: BLE001 - keep the live diarization
+            await send(
+                ws,
+                {"type": "status", "stage": "warning", "component": "rediarize",
+                 "message": f"pyannote re-diarization failed: {error}"},
+            )
+
+    refined = merge_speakers({"diar": diar_for_merge, "asr": entries})["asr"]
     state["refined"] = refined
     await send(
         ws,
         {
             "type": "refined",
             "asr": refined,
+            "diar": diar_for_merge,
             "backend": f"faster-whisper:{OFFLINE_MODEL}",
+            "rediarizer": "pyannote" if used_second_pass else "",
             "elapsed_s": (done or {}).get("elapsed_s"),
         },
     )
@@ -1413,6 +1475,13 @@ async def handler(ws, path=None):
         language = str(config.get("language") or "auto").strip() or "auto"
         session_context = str(config.get("context") or "").strip()
         session_prompt = build_session_prompt(session_context)
+        expected_speakers = None
+        try:
+            raw_speakers = config.get("expected_speakers")
+            if raw_speakers not in (None, "", "auto"):
+                expected_speakers = max(1, int(raw_speakers))
+        except (TypeError, ValueError):
+            expected_speakers = None
 
         await send(ws, {"type": "status", "stage": "starting"})
 
@@ -1681,7 +1750,7 @@ async def handler(ws, path=None):
             and recorder.samples >= 16000
         ):
             try:
-                await refine_session(ws, state, recording_path, language, session_prompt)
+                await refine_session(ws, state, recording_path, language, session_prompt, expected_speakers)
             except Exception as error:  # noqa: BLE001 - refinement is optional
                 print(f"[offline] refinement failed: {error}", flush=True)
                 await send(

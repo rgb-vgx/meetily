@@ -286,10 +286,16 @@ function handleMessage(message) {
     renderTranscript();
   } else if (message.type === 'refined') {
     state.refined = message.asr || [];
+    if (Array.isArray(message.diar) && message.diar.length) {
+      state.diar = message.diar;
+      renderTimeline();
+    }
     $('refined-card').hidden = false;
-    $('refined-meta').textContent = [message.backend, message.elapsed_s ? `${message.elapsed_s}s` : '']
-      .filter(Boolean)
-      .join(' · ');
+    $('refined-meta').textContent = [
+      message.backend,
+      message.rediarizer ? `diar: ${message.rediarizer}` : '',
+      message.elapsed_s ? `${message.elapsed_s}s` : '',
+    ].filter(Boolean).join(' · ');
     renderRefined();
     setStatus('Đã refine xong');
   } else if (message.type === 'summary') {
@@ -347,6 +353,13 @@ function clearDemoTimer() {
   }
 }
 
+function expectedSpeakersValue() {
+  const node = $('expected-speakers');
+  if (!node) return null;
+  const value = Number(node.value);
+  return Number.isFinite(value) && value >= 1 ? Math.round(value) : null;
+}
+
 function contextValue() {
   const node = $('context');
   return node ? node.value.trim() : '';
@@ -357,7 +370,12 @@ function connectSocket(language) {
   ws.binaryType = 'arraybuffer';
 
   ws.onopen = () => {
-    ws.send(JSON.stringify({ type: 'config', language, context: contextValue() }));
+    ws.send(JSON.stringify({
+      type: 'config',
+      language,
+      context: contextValue(),
+      expected_speakers: expectedSpeakersValue(),
+    }));
     setStatus('Loading models…');
   };
 
@@ -1140,6 +1158,11 @@ if (window.location.protocol !== 'https:' && !['localhost', '127.0.0.1'].include
 const diarizationLink = $('diarization-link');
 if (diarizationLink) diarizationLink.href = `diarization.html${window.location.search}`;
 
+const savedSpeakers = localStorage.getItem('meetily.expectedSpeakers');
+if (savedSpeakers) $('expected-speakers').value = savedSpeakers;
+$('expected-speakers').addEventListener('change', () => {
+  localStorage.setItem('meetily.expectedSpeakers', $('expected-speakers').value);
+});
 const savedContext = localStorage.getItem('meetily.context');
 if (savedContext) $('context').value = savedContext;
 $('context').addEventListener('change', () => {

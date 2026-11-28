@@ -73,6 +73,10 @@ export FW_WINDOW_SECONDS="${FW_WINDOW_SECONDS:-20}"
 # Provisional partial pass: a small model keeps the live draft cheap while
 # large-v3 stays the source of the final transcript.
 export FW_PARTIAL_MODEL="${FW_PARTIAL_MODEL:-Systran/faster-whisper-small}"
+# After stop, re-diarize the recording with pyannote (known speaker count from
+# the page improves role separation on real meeting audio). Set to "none" to
+# keep the live Nemotron segments in the refined transcript.
+export REFINE_DIARIZER="${REFINE_DIARIZER:-pyannote}"
 # Applied only to the NeMo helper (it bundles an older libstdc++ that must not
 # leak into whisper-helper).
 export DIAR_LD_LIBRARY_PATH="$NEMO_PREFIX/lib"

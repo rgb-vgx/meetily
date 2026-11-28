@@ -78,6 +78,10 @@
         <input id="browser-audio" type="checkbox" checked> Xử lý âm thanh trình duyệt
       </label>
       <input id="context" type="text" placeholder="Ngữ cảnh: người tham gia, chủ đề…" style="min-width:220px" title="Đưa vào prompt/hotwords để nhận đúng tên riêng, thuật ngữ">
+      <label class="status" title="Số người nói thật; dùng cho bước re-diarize bằng pyannote sau khi họp xong">
+        Speaker dự kiến:
+        <input id="expected-speakers" type="number" min="1" max="20" placeholder="auto" style="width:70px">
+      </label>
       <select id="language" title="Whisper language">
         <option value="auto">Language: auto</option>
         <option value="vi" selected>Tiếng Việt</option>
