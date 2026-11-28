@@ -34,6 +34,7 @@
     .block { position:absolute; top:0; height:22px; border-radius:4px; opacity:.85; }
     .axis { display:flex; justify-content:space-between; color:var(--muted); font-size:11px; margin-left:92px; margin-top:2px; }
     .transcript { max-height: 42vh; overflow-y:auto; margin-top:6px; }
+    .draft { font-style: italic; color: var(--muted); min-height: 1.5em; white-space: pre-wrap; margin-top: 8px; }
     .utterance { display:flex; gap:10px; padding:6px 0; border-bottom:1px solid #20282e; }
     .utterance:last-child { border-bottom:0; }
     .time { color:var(--muted); font-size:12px; font-variant-numeric: tabular-nums; width:52px; flex:none; }
@@ -114,6 +115,14 @@
     </div>
     <div id="timeline" class="timeline"></div>
     <div id="axis" class="axis" hidden><span>00:00</span><span>00:00</span></div>
+  </div>
+
+  <div class="card" id="draft-card">
+    <div class="row" style="justify-content:space-between">
+      <strong>Nháp realtime</strong>
+      <span id="draft-meta" class="status">ASR streaming</span>
+    </div>
+    <div id="draft-text" class="draft">Chưa có bản nháp.</div>
   </div>
 
   <div class="card">

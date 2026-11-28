@@ -146,14 +146,14 @@ function renderTimeline() {
   axis.lastElementChild.textContent = formatTime(duration);
 }
 
-function renderEntries(container, entries, emptyText, partial = null) {
+function renderEntries(container, entries, emptyText) {
   const nearBottom =
     container.scrollTop + container.clientHeight >= container.scrollHeight - 40;
 
   container.replaceChildren();
   const sorted = [...entries].sort((a, b) => a.start - b.start);
 
-  if (sorted.length === 0 && !partial) {
+  if (sorted.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty';
     empty.textContent = emptyText;
@@ -200,37 +200,29 @@ function renderEntries(container, entries, emptyText, partial = null) {
     container.appendChild(row);
   }
 
-  if (partial) {
-    const row = document.createElement('div');
-    row.className = 'utterance partial';
-
-    const time = document.createElement('div');
-    time.className = 'time';
-    time.textContent = formatTime(partial.start);
-
-    const who = document.createElement('div');
-    who.className = 'who';
-    const badge = document.createElement('span');
-    badge.className = 'badge';
-    badge.textContent = 'nháp';
-    badge.title = 'Bản nháp từ ASR streaming; câu chính thức sẽ thay thế khi cửa sổ 20 s chốt';
-    who.appendChild(badge);
-
-    const text = document.createElement('div');
-    text.className = 'text';
-    text.textContent = partial.text;
-
-    row.append(time, who, text);
-    container.appendChild(row);
-  }
-
   if (nearBottom) {
     container.scrollTop = container.scrollHeight;
   }
 }
 
 function renderTranscript() {
-  renderEntries($('transcript'), state.asr, 'Chưa có transcript.', state.partial);
+  const container = $('transcript');
+  renderEntries(container, state.asr, 'Chưa có transcript.');
+  // Live transcript follows the newest utterance, like a caption feed.
+  container.scrollTop = container.scrollHeight;
+}
+
+function renderDraft() {
+  const node = $('draft-text');
+  if (!node) return;
+  const partial = state.partial;
+  node.textContent = partial && partial.text ? partial.text : 'Chưa có bản nháp.';
+  const meta = $('draft-meta');
+  if (meta) {
+    meta.textContent = partial && partial.text
+      ? `ASR streaming · ${formatTime(partial.start || 0)}`
+      : 'ASR streaming';
+  }
 }
 
 function renderRefined() {
@@ -275,16 +267,15 @@ function handleMessage(message) {
       partialClearTimer = null;
     }
     if (next) {
-      // Drafts that stop updating (silence, or the final window already
-      // closed) should not linger at the bottom of the transcript.
+      // Drafts stop updating on silence; do not leave stale text on screen.
       partialClearTimer = setTimeout(() => {
         if (state.partial === next) {
           state.partial = null;
-          renderTranscript();
+          renderDraft();
         }
       }, 6000);
     }
-    renderTranscript();
+    renderDraft();
   } else if (message.type === 'snapshot') {
     state.diar = message.diar || [];
     state.asr = message.asr || [];
@@ -293,6 +284,7 @@ function handleMessage(message) {
       state.asr.some((entry) => entry.end >= (state.partial.start || 0))
     ) {
       state.partial = null;
+      renderDraft();
     }
     if (demoMode && state.asr.length !== state.demoAsrCount) {
       state.demoAsrCount = state.asr.length;
@@ -304,7 +296,7 @@ function handleMessage(message) {
     state.refined = message.asr || [];
     if (state.partial) {
       state.partial = null;
-      renderTranscript();
+      renderDraft();
     }
     if (Array.isArray(message.diar) && message.diar.length) {
       state.diar = message.diar;
@@ -364,6 +356,7 @@ function resetSession() {
   $('summary-meta').textContent = '';
   renderTimeline();
   renderTranscript();
+  renderDraft();
 }
 
 function clearDemoTimer() {
@@ -875,7 +868,7 @@ function stop(sendStop = true) {
 
   state.startedAt = null;
   state.partial = null;
-  renderTranscript();
+  renderDraft();
   clearDemoTimer();
   stopDemoPlayback();
   demoMode = false;
@@ -1223,3 +1216,4 @@ $('context').addEventListener('change', () => {
 refreshEnrollments();
 renderTimeline();
 renderTranscript();
+renderDraft();
