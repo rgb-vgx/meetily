@@ -39,7 +39,7 @@ if [ -z "${DIAR_WEB_TOKEN:-}" ]; then
   if [ ! -f "$WEB/.token" ]; then
     openssl rand -hex 8 > "$WEB/.token"
   fi
-  DIAR_WEB_TOKEN="$(cat "$WEB/.token")"
+  DIAR_WEB_TOKEN="$(tr -d '[:space:]' < "$WEB/.token")"
 fi
 
 if [ -z "${DIAR_WEB_HOST:-}" ]; then

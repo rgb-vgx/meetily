@@ -57,7 +57,7 @@ WHISPER_MODEL = os.environ.get(
     str(Path.home() / ".local/share/com.meetily.ai/models/ggml-large-v3-turbo.bin"),
 )
 
-TOKEN = os.environ.get("DIAR_WEB_TOKEN", "")
+TOKEN = os.environ.get("DIAR_WEB_TOKEN", "").strip()
 HOST = os.environ.get("DIAR_WEB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DIAR_WEB_PORT", "8443"))
 GPU = os.environ.get("DIAR_GPU", "0")
