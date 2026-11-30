@@ -2094,7 +2094,7 @@ async def relay_streaming_asr(
     queue,
     language,
     prompt,
-    state=None,
+    session_state=None,
     dirty=None,
     speaker_tags=False,
 ):
@@ -2177,9 +2177,9 @@ async def relay_streaming_asr(
                 print(f"[stream_asr] completed id={state['id']} audio={state['audio_s']:.1f}s "
                       f"chars={len(text)}", flush=True)
                 state["completed"] += 1
-                if speaker_tags and state is not None:
+                if speaker_tags and session_state is not None:
                     turns = _speaker_turns_from_words(event.get("words") or [])
-                    added = _merge_live_turns(state, turns)
+                    added = _merge_live_turns(session_state, turns)
                     if added and dirty is not None:
                         dirty.set()
                     if added:
@@ -2313,7 +2313,7 @@ async def handler(ws, path=None):
                     stream_queue,
                     language,
                     session_prompt,
-                    state=state,
+                    session_state=state,
                     dirty=dirty,
                     speaker_tags=use_http_live,
                 )
