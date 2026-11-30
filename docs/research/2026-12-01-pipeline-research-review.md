@@ -42,3 +42,13 @@ Không nên đổi model ngay; nên sửa correctness của live/final identity 
 4. P0.8/P0.9 A/B browser NS/AGC và double AGC.
 5. P0.2–P0.4 linker clean embedding/change-point/fold-back.
 6. P1.3 final diarizer A/B; P1.4 TFAF-lite; metric MeetEval.
+
+
+## Trạng thái triển khai (2026-12-01)
+
+- `c565c86` — P0.1 linker + enrollment cho HTTP live; P0.5 revision turn; P0.6 rematch enrollment sau final.
+- `b32f90f` — P0.4 fold-back 15 s (12 → 10 identities, purity 80,7 → 84,8 trên long20); P0.2 clean-embedding opt-in, A/B không cải thiện nên tắt.
+- `89acdd9` — P0.3 change-point split opt-in; long20 hơi tệ hơn nên tắt.
+- `216873b` — P0.8/P0.9 `FW_NORMALIZE_LEVEL` A/B và log NS/AGC/AEC thực tế của browser.
+- P0.7: helper đã dùng `vad_filter=True`; cần đo calibration hallucination trên silence/music trước khi thêm gate.
+- Còn lại: P1.3 final diarizer A/B, P1.4 TFAF-lite, P1.14 metric MeetEval, P1.17 VietASR.
