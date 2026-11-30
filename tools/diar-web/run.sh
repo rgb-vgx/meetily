@@ -65,6 +65,8 @@ export SPEAKER_LINKER="${SPEAKER_LINKER:-1}"
 # PhoWhisper-large; keep it switchable with FW_MODEL=... for noisy domains.
 export FW_MODEL="${FW_MODEL:-Systran/faster-whisper-large-v3}"
 export FW_NORMALIZE_LEVEL="${FW_NORMALIZE_LEVEL:-1}"
+export FW_VAD_GATE="${FW_VAD_GATE:-1}"
+export FW_MIN_GATE_RMS="${FW_MIN_GATE_RMS:-0.001}"
 # The Diarization check page can also run pyannote speaker-diarization-3.1.
 # That pipeline is gated: put HF_TOKEN=... in running.env (or the environment)
 # after accepting the model terms on Hugging Face.

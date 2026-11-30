@@ -83,6 +83,11 @@ NORMALIZE_LEVEL = os.environ.get("FW_NORMALIZE_LEVEL", "1").lower() not in (
     "false",
     "no",
 )
+# Explicit silence gate before Whisper. Silero/faster-whisper VAD already filters
+# internally, but a low-energy window can still reach the language model; this
+# gate makes the silence/music policy explicit and tunable.
+VAD_GATE = os.environ.get("FW_VAD_GATE", "1").lower() not in ("0", "false", "no")
+MIN_GATE_RMS = float(os.environ.get("FW_MIN_GATE_RMS", "0.001"))
 HALLUCINATIONS = (
     "đăng ký kênh",
     "đăng kí kênh",
@@ -238,6 +243,10 @@ def main():
 
     def transcribe(samples, start_sample):
         nonlocal next_id, prev_tail
+        if VAD_GATE and samples.size:
+            rms = float(np.sqrt(np.mean(np.square(samples, dtype=np.float64))))
+            if rms < MIN_GATE_RMS:
+                return
         if NORMALIZE_LEVEL:
             samples = normalize_level(samples)
         if len(samples) < SR:
