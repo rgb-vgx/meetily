@@ -50,5 +50,9 @@ Không nên đổi model ngay; nên sửa correctness của live/final identity 
 - `b32f90f` — P0.4 fold-back 15 s (12 → 10 identities, purity 80,7 → 84,8 trên long20); P0.2 clean-embedding opt-in, A/B không cải thiện nên tắt.
 - `89acdd9` — P0.3 change-point split opt-in; long20 hơi tệ hơn nên tắt.
 - `216873b` — P0.8/P0.9 `FW_NORMALIZE_LEVEL` A/B và log NS/AGC/AEC thực tế của browser.
-- P0.7: helper đã dùng `vad_filter=True`; cần đo calibration hallucination trên silence/music trước khi thêm gate.
-- Còn lại: P1.3 final diarizer A/B, P1.4 TFAF-lite, P1.14 metric MeetEval, P1.17 VietASR.
+- P0.7: `FW_VAD_GATE=1` lọc cửa sổ low-RMS trước Whisper (silence/noise: 0 ASR event).
+- P1.3: thêm backend `REFINE_DIARIZER=nemotron` (full-file, `--preset v3-offline`).
+  Đo trên stress10/long20: DER 31,2/27,5; purity 86,9/87,6; chỉ 8 identity (chạm
+  cap slot). Nhanh (RTF 0,003) nhưng kém MSDD (8,0) và live+linker (14,8) nên
+  chỉ là lựa chọn opt-in, `auto` không chọn.
+- Còn lại: P1.4 TFAF-lite, P1.14 metric MeetEval, P1.17 VietASR.

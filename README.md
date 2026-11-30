@@ -70,10 +70,13 @@ names; it never edits transcript text or overrides enrollment names.
 
 Offline MSDD configuration:
 
-- `REFINE_DIARIZER=auto|msdd|http|pyannote|none` — final backend. `auto` runs
-  MSDD when `expected_speakers > MSDD_AUTO_MIN_SPEAKERS` (default 8) or the
-  session is at least `MSDD_AUTO_MIN_SECONDS` (default 600 s); otherwise it
-  uses HTTP/pyannote. `MSDD_AUTO_ALWAYS=1` forces MSDD for every session.
+- `REFINE_DIARIZER=auto|msdd|http|pyannote|nemotron|none` — final backend.
+  `auto` runs MSDD when `expected_speakers > MSDD_AUTO_MIN_SPEAKERS`
+  (default 8) or the session is at least `MSDD_AUTO_MIN_SECONDS` (default
+  600 s); otherwise it uses HTTP/pyannote. `MSDD_AUTO_ALWAYS=1` forces MSDD for
+  every session. `nemotron` runs the same GGUF as the live path over the whole
+  file with `--preset v3-offline`; it is fast (RTF ≈ 0.003 on a 12 GB GPU) but
+  limited to 8 slots and measured worse than MSDD/linker, so it is opt-in only.
 - `MSDD_PYTHON` — NeMo 2.6 venv python (default
   `~/.local/share/meetily-msdd-venv/bin/python`).
 - `MSDD_SCRIPT` — `tools/diar-web/msdd_diarize.py`.
@@ -87,6 +90,20 @@ Offline MSDD configuration:
   `pyarrow>=20`; first run downloads the checkpoints to `~/.cache/torch/NeMo`.
 - MSDD output is already a trained global/overlap-aware pass, so the service
   skips the generic merge/k-means re-clustering for MSDD results.
+
+Full-file Nemotron-3 configuration (`REFINE_DIARIZER=nemotron`):
+
+- `NEMO_SPEECH_BIN` — `nemo-speech` CLI (default
+  `~/.local/share/nemo-speech/bin/nemo-speech`).
+- `NEMO_DEVICE` — `cuda`/`cpu` (default `cuda`).
+- `NEMO_FINAL_PRESET` — `v3-offline` by default; empty string disables the flag.
+- `NEMO_FINAL_TIMEOUT` — minimum timeout in seconds (default 1800); the service
+  scales it as `duration × 3 + 300` for long recordings.
+
+Measured on the synthetic stress10 (206 s, 10 speakers) and long20 (1,250 s)
+sets: DER 31.2 / 27.5, purity 86.9 / 87.6, 8 identities on both. Live
+Nemotron + linker reaches DER 14.8 on stress10 and MSDD 8.0, so the full-file
+Nemotron pass is a latency/memory fallback, not the accuracy default.
 
 ### Windowed orchestrator prototype
 

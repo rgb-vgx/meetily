@@ -152,6 +152,11 @@ export MSDD_TIMEOUT="${MSDD_TIMEOUT:-7200}"
 export MSDD_AUTO_ALWAYS="${MSDD_AUTO_ALWAYS:-0}"
 export MSDD_AUTO_MIN_SPEAKERS="${MSDD_AUTO_MIN_SPEAKERS:-8}"
 export MSDD_AUTO_MIN_SECONDS="${MSDD_AUTO_MIN_SECONDS:-600}"
+# Full-file Nemotron final pass (REFINE_DIARIZER=nemotron). Same GGUF as live.
+export NEMO_SPEECH_BIN="${NEMO_SPEECH_BIN:-$NEMO_BIN}"
+export NEMO_DEVICE="${NEMO_DEVICE:-cuda}"
+export NEMO_FINAL_PRESET="${NEMO_FINAL_PRESET:-v3-offline}"
+export NEMO_FINAL_TIMEOUT="${NEMO_FINAL_TIMEOUT:-1800}"
 # Offline global identity merge after stop (long-meeting speaker drift).
 export GLOBAL_RECLUSTER="${GLOBAL_RECLUSTER:-1}"
 export RECLUSTER_MODE="${RECLUSTER_MODE:-auto}"

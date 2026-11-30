@@ -12,7 +12,12 @@ WEB = Path(__file__).resolve().parent
 sys.path.insert(0, str(WEB))
 
 import server  # noqa: E402
-from server import _merge_live_turns, _should_use_msdd, _speaker_turns_from_words  # noqa: E402
+from server import (  # noqa: E402
+    _merge_live_turns,
+    _parse_rttm_segments,
+    _should_use_msdd,
+    _speaker_turns_from_words,
+)
 
 
 class SpeakerTurnTests(unittest.TestCase):
@@ -111,6 +116,25 @@ class MsddPolicyTests(unittest.TestCase):
         p1, p2, p3, p4 = self._policy(mode="http")
         with p1, p2, p3, p4:
             self.assertFalse(_should_use_msdd(10, 900.0))
+
+
+class RttmParseTests(unittest.TestCase):
+    def test_maps_labels_to_integer_ids_in_sorted_order(self):
+        rttm = (
+            "SPEAKER rec 1 2.000 1.500 <NA> <NA> spk_b <NA> <NA>\n"
+            "SPEAKER rec 1 0.000 1.000 <NA> <NA> spk_a <NA> <NA>\n"
+            "SPEAKER rec 1 4.000 0.000 <NA> <NA> spk_b <NA> <NA>\n"
+        )
+        segments = _parse_rttm_segments(rttm)
+        self.assertEqual(len(segments), 2)
+        self.assertEqual(segments[0]["speaker"], 1)
+        self.assertEqual(segments[1]["speaker"], 2)
+        self.assertAlmostEqual(segments[0]["start"], 0.0)
+        self.assertAlmostEqual(segments[1]["end"], 3.5)
+
+    def test_ignores_non_speaker_and_short_lines(self):
+        rttm = "SPKR-INFO rec 1 <NA> <NA> <NA> unknown spk <NA> <NA>\nSPEAKER x\n"
+        self.assertEqual(_parse_rttm_segments(rttm), [])
 
 
 if __name__ == "__main__":

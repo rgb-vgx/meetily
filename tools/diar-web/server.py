@@ -182,7 +182,14 @@ LIVE_DIAR_HTTP_READY = LIVE_DIAR_HTTP_READY_VALUE.lower() not in ("0", "false", 
 #   pyannote = local pyannote 3.1 worker
 #   none     = keep the live diarization snapshot
 REFINE_DIARIZER = os.environ.get("REFINE_DIARIZER", "auto").strip().lower()
-if REFINE_DIARIZER not in ("auto", "msdd", "http", "pyannote", "none"):
+if REFINE_DIARIZER not in (
+    "auto",
+    "msdd",
+    "http",
+    "pyannote",
+    "nemotron",
+    "none",
+):
     REFINE_DIARIZER = "auto"
 MSDD_PYTHON = os.environ.get(
     "MSDD_PYTHON",
@@ -206,6 +213,15 @@ MSDD_AUTO_ALWAYS = os.environ.get("MSDD_AUTO_ALWAYS", "0").lower() not in (
 )
 MSDD_AUTO_MIN_SPEAKERS = int(os.environ.get("MSDD_AUTO_MIN_SPEAKERS", "8"))
 MSDD_AUTO_MIN_SECONDS = float(os.environ.get("MSDD_AUTO_MIN_SECONDS", "600"))
+# Final Nemotron-3 backend: same GGUF, full-file streaming with offline
+# geometry. Useful as the P1.3 A/B against MSDD and pyannote.
+NEMO_BIN = os.environ.get(
+    "NEMO_SPEECH_BIN",
+    str(Path.home() / ".local/share/nemo-speech/bin/nemo-speech"),
+)
+NEMO_DEVICE = os.environ.get("NEMO_DEVICE", "cuda")
+NEMO_FINAL_PRESET = os.environ.get("NEMO_FINAL_PRESET", "v3-offline")
+NEMO_FINAL_TIMEOUT = int(os.environ.get("NEMO_FINAL_TIMEOUT", "1800"))
 # Live shadow correction: a warm pyannote worker re-checks the last window and
 # relabels older utterances when it disagrees with the streaming diarization.
 PYANNOTE_LIVE = os.environ.get("PYANNOTE_LIVE", "0").lower() not in ("0", "false", "no")
@@ -1017,6 +1033,61 @@ def _should_use_msdd(expected_speakers, duration_s: float) -> bool:
     return duration_s >= MSDD_AUTO_MIN_SECONDS
 
 
+def _parse_rttm_segments(text: str) -> list[dict]:
+    """Convert RTTM lines to time-ordered segments with integer 1-based ids."""
+    raw = []
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 8 or fields[0].upper() != "SPEAKER":
+            continue
+        start = float(fields[3])
+        duration = float(fields[4])
+        if duration > 0:
+            raw.append((start, start + duration, fields[7]))
+    labels = sorted({label for _, _, label in raw})
+    identity = {label: index + 1 for index, label in enumerate(labels)}
+    segments = [
+        {
+            "start": round(start, 3),
+            "end": round(end, 3),
+            "speaker": identity[label],
+        }
+        for start, end, label in raw
+    ]
+    segments.sort(key=lambda item: (item["start"], item["end"]))
+    return segments
+
+
+def _nemotron_diarize_wav(wav_path: str, timeout: float) -> list[dict]:
+    """Run full-file Nemotron-3 diarization through the nemo-speech CLI."""
+    if not Path(NEMO_BIN).is_file():
+        raise RuntimeError(f"nemo-speech not found: {NEMO_BIN}")
+    if not Path(DIAR_MODEL).is_file():
+        raise RuntimeError(f"diarization model not found: {DIAR_MODEL}")
+    cmd = [
+        NEMO_BIN,
+        "diarize",
+        wav_path,
+        "--model",
+        DIAR_MODEL,
+        "--device",
+        NEMO_DEVICE,
+        "--format",
+        "rttm",
+        "--recording-id",
+        Path(wav_path).stem,
+    ]
+    if NEMO_FINAL_PRESET:
+        cmd += ["--preset", NEMO_FINAL_PRESET]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr[-800:] or "nemotron diarization failed")
+    segments = _parse_rttm_segments(proc.stdout)
+    if not segments:
+        raise RuntimeError("nemotron diarization returned no segments")
+    return segments
+
+
 def _msdd_diarize_wav(
     wav_path: str,
     num_speakers,
@@ -1427,6 +1498,7 @@ async def refine_session(
     used_second_pass = False
     used_http = False
     used_msdd = False
+    used_nemotron = False
     msdd_available = Path(MSDD_PYTHON).is_file() and Path(MSDD_SCRIPT).is_file()
     use_msdd = msdd_available and _should_use_msdd(expected_speakers, duration_s)
     if REFINE_DIARIZER == "auto" and msdd_available and not use_msdd:
@@ -1524,6 +1596,37 @@ async def refine_session(
             )
     if (
         not used_second_pass
+        and REFINE_DIARIZER == "nemotron"
+        and Path(NEMO_BIN).is_file()
+        and Path(DIAR_MODEL).is_file()
+    ):
+        nemotron_timeout = max(
+            NEMO_FINAL_TIMEOUT, int(duration_s * 3 + 300)
+        )
+        await send(
+            ws,
+            {"type": "status", "stage": "refining", "component": "rediarize",
+             "message": "re-diarizing with Nemotron-3 full file"},
+        )
+        try:
+            second_pass = await asyncio.to_thread(
+                _nemotron_diarize_wav,
+                str(audio_path),
+                float(nemotron_timeout),
+            )
+            if second_pass:
+                diar_for_merge = second_pass
+                state["diar"] = second_pass
+                used_second_pass = True
+                used_nemotron = True
+        except Exception as error:  # noqa: BLE001 - keep live diarization
+            await send(
+                ws,
+                {"type": "status", "stage": "warning", "component": "rediarize",
+                 "message": f"Nemotron re-diarization failed: {error}"},
+            )
+    if (
+        not used_second_pass
         and REFINE_DIARIZER in ("auto", "pyannote")
         and Path(SPEAKER_PYTHON).is_file()
         and Path(PYANNOTE_DIARIZATION_SCRIPT).is_file()
@@ -1556,7 +1659,11 @@ async def refine_session(
         source = (
             "msdd"
             if used_msdd
-            else ("http" if used_http else ("pyannote" if used_second_pass else "linker"))
+            else (
+                "nemotron"
+                if used_nemotron
+                else ("http" if used_http else ("pyannote" if used_second_pass else "linker"))
+            )
         )
         threshold = (
             RECLUSTER_PYANNOTE_THRESHOLD
@@ -1666,7 +1773,11 @@ async def refine_session(
             "rediarizer": (
                 "msdd"
                 if used_msdd
-                else ("http" if used_http else ("pyannote" if used_second_pass else ""))
+                else (
+                    "nemotron"
+                    if used_nemotron
+                    else ("http" if used_http else ("pyannote" if used_second_pass else ""))
+                )
             ),
             "recluster": recluster_stats,
             "speaker_names": speaker_names,
