@@ -239,6 +239,28 @@ function renderTranscript() {
   container.scrollTop = container.scrollHeight;
 }
 
+function mergeLiveDiar(segments) {
+  if (!Array.isArray(segments) || !segments.length) return;
+  const key = (segment) =>
+    `${Math.round(Number(segment.start || 0) * 100)}:` +
+    `${Math.round(Number(segment.end || 0) * 100)}:` +
+    `${segment.speaker}`;
+  const seen = new Set((state.diar || []).map(key));
+  for (const segment of segments) {
+    if (!segment || segment.speaker == null) continue;
+    const id = key(segment);
+    if (seen.has(id)) continue;
+    state.diar.push({
+      start: Number(segment.start) || 0,
+      end: Number(segment.end) || 0,
+      speaker: segment.speaker,
+    });
+    seen.add(id);
+  }
+  state.diar.sort((a, b) => a.start - b.start || a.end - b.end);
+  renderTimeline();
+}
+
 function handleMessage(message) {
   if (message.type === 'status') {
     if (message.stage === 'starting') {
@@ -288,6 +310,8 @@ function handleMessage(message) {
       }
       renderDrafts();
     }
+  } else if (message.type === 'diar-live') {
+    mergeLiveDiar(message.segments);
   } else if (message.type === 'snapshot') {
     state.diar = message.diar || [];
     state.asr = message.asr || [];

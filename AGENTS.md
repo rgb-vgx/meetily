@@ -24,7 +24,7 @@ Run from the repository root:
 | Command | Purpose |
 | --- | --- |
 | `./running.sh` | Set up sidecars and start the HTTPS/WSS service |
-| `python3 -m unittest tools/diar-web/test_global_recluster.py tools/diar-web/test_llm_enrich.py -v` | Unit tests for the new speaker-resolution code |
+| `python3 -m unittest tools/diar-web/test_global_recluster.py tools/diar-web/test_llm_enrich.py tools/diar-web/test_live_diar.py -v` | Unit tests for speaker resolution and live HTTP turns |
 | `python3 -m py_compile tools/diar-web/server.py tools/diar-web/global_recluster.py tools/diar-web/llm_enrich.py` | Python syntax check |
 | `bash -n running.sh tools/diar-web/run.sh` | Shell syntax check |
 | `python3 benchmark/scripts/eval_recluster.py ...` | Baseline vs re-clustering benchmark |
@@ -34,7 +34,8 @@ Run from the repository root:
 | Area | Start here |
 | --- | --- |
 | WebSocket server, pipeline orchestration, offline refine, summary | [server.py](tools/diar-web/server.py) |
-| Live speaker linker | [speaker_linker.py](tools/diar-web/speaker_linker.py) |
+| Live speaker linker (helper mode) | [speaker_linker.py](tools/diar-web/speaker_linker.py) |
+| Live HTTP speaker tags and final HTTP diarization | [server.py](tools/diar-web/server.py), [running.sh](running.sh) |
 | Offline global re-clustering | [global_recluster.py](tools/diar-web/global_recluster.py) |
 | Evidence-validated LLM speaker naming | [llm_enrich.py](tools/diar-web/llm_enrich.py) |
 | Browser UI | [static/](tools/diar-web/static/) |
@@ -49,6 +50,9 @@ Run from the repository root:
 - Never merge concurrent speakers (cannot-link on overlap).
 - Keep LLM stages evidence-constrained; never let an LLM rewrite transcript
   text or overwrite enrollment names.
+- In `LIVE_DIAR_MODE=http`, do not spawn the local diar helper; the realtime
+  ASR WebSocket is the live diarization source. Fall back to the helper only
+  when `/ready` does not report the `diarization` capability.
 - Do not block the audio/event loop with model work; use the existing sidecars
   and async boundaries.
 - Keep errors user-friendly and logs free of meeting content or secrets.

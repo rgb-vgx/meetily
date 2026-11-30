@@ -85,15 +85,23 @@ export DIAR_BIN="${DIAR_BIN:-$ROOT/tools/nemo-diar-helper/nemo-diar-helper}"
 # stream it; the HTTP server exposes a realtime WebSocket that does chunked
 # streaming and is fast enough for drafts (~0.4 s to first partial).
 NEMO_BIN="${NEMO_SPEECH_BIN:-$HOME/.local/share/nemo-speech/bin/nemo-speech}"
+LIVE_DIAR_MODE="${LIVE_DIAR_MODE:-http}"
+LIVE_DIAR_HTTP_READY="${LIVE_DIAR_HTTP_READY:-0}"
 if [[ -z "${NEMO_ASR_GGUF:-}" ]]; then
   NEMO_ASR_GGUF="$(ls "$HOME"/.cache/nemo-speech/models/nvidia/nemotron-3.5-asr-streaming-0.6b/*/*.q8_0.gguf 2>/dev/null | head -1 || true)"
 fi
 if [[ "${NEMO_ASR_STREAM:-0}" == "1" && -x "$NEMO_BIN" && -n "${NEMO_ASR_GGUF:-}" ]]; then
   NEMO_ASR_PORT="${NEMO_ASR_PORT:-8092}"
+  NEMO_SERVE_ARGS=(serve --asr-model "$NEMO_ASR_GGUF" --host 127.0.0.1 --port "$NEMO_ASR_PORT" --no-ui)
+  if [[ "$LIVE_DIAR_MODE" == "http" && -s "$DIAR_MODEL" ]]; then
+    NEMO_SERVE_ARGS+=(--diar-model "$DIAR_MODEL")
+    log "live diarization: HTTP (nemo-speech speaker tags)"
+  else
+    log "live diarization: local helper"
+  fi
   if ! ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":${NEMO_ASR_PORT}$"; then
     log "starting nemo-speech ASR stream on 127.0.0.1:$NEMO_ASR_PORT"
-    nohup "$NEMO_BIN" serve --asr-model "$NEMO_ASR_GGUF" \
-      --host 127.0.0.1 --port "$NEMO_ASR_PORT" --no-ui \
+    nohup "$NEMO_BIN" "${NEMO_SERVE_ARGS[@]}" \
       > /tmp/meetily-nemo-asr.log 2>&1 &
     for _ in $(seq 1 30); do
       sleep 1
@@ -104,6 +112,15 @@ if [[ "${NEMO_ASR_STREAM:-0}" == "1" && -x "$NEMO_BIN" && -n "${NEMO_ASR_GGUF:-}
   fi
   if curl -fsS "http://127.0.0.1:$NEMO_ASR_PORT/health" >/dev/null 2>&1; then
     export ASR_STREAM_URL="ws://127.0.0.1:$NEMO_ASR_PORT/v1/audio/transcriptions/realtime"
+    READY_JSON="$(curl -fsS "http://127.0.0.1:$NEMO_ASR_PORT/ready" 2>/dev/null || true)"
+    if [[ "$LIVE_DIAR_MODE" == "http" ]] && [[ "$READY_JSON" == *'"diarization"'* ]]; then
+      LIVE_DIAR_HTTP_READY=1
+      log "live speaker tags: $ASR_STREAM_URL"
+    else
+      LIVE_DIAR_HTTP_READY=0
+      log "live speaker tags unavailable; live path falls back to nemo-diar-helper"
+    fi
+    export LIVE_DIAR_HTTP_READY
     log "streaming ASR drafts: $ASR_STREAM_URL"
   else
     log "WARNING: nemo-speech ASR stream did not become ready; drafts fall back to whisper partials"
@@ -111,6 +128,8 @@ if [[ "${NEMO_ASR_STREAM:-0}" == "1" && -x "$NEMO_BIN" && -n "${NEMO_ASR_GGUF:-}
 else
   log "streaming ASR drafts disabled (NEMO_ASR_STREAM=0 or model missing)"
 fi
+export LIVE_DIAR_MODE
+export DIARIZATION_MODE="${DIARIZATION_MODE:-streaming}"
 
 # ---- network / runtime
 if [[ -z "${DIAR_WEB_HOST:-}" ]]; then

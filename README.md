@@ -50,22 +50,39 @@ Model/runtime paths are configurable; see `tools/diar-web/run.sh` and
 
 ## Pipeline
 
-Live: browser mic/upload -> 16 kHz PCM over WSS -> Nemotron streaming
-diarization + faster-whisper ASR -> ResNet34 speaker linker -> word-level
-merge -> UI. Uploaded files are unlimited (spooled to disk) and played back
-while streaming.
+Live: browser mic/upload -> 16 kHz PCM over WSS -> diarization + faster-whisper
+ASR -> word-level merge -> UI. With `LIVE_DIAR_MODE=http` (default), the live
+speaker tags come from the `nemo-speech serve` realtime WebSocket
+(`speaker_diarization=true`, `--diar-model`); if that HTTP server is not ready,
+the service falls back to the local `nemo-diar-helper` C SDK. Uploaded files
+are unlimited (spooled to disk) and played back while streaming.
 
-After stop: large-v3 offline ASR -> optional pyannote re-diarization ->
-constrained global speaker re-clustering (`merge` for short sessions, greedy
-k-means for sessions >= 15 minutes) -> refined transcript -> summary.
+After stop: large-v3 offline ASR -> final diarization via
+`POST /v1/audio/diarizations` when HTTP diarization is ready (pyannote fallback
+otherwise) -> constrained global speaker re-clustering (`merge` for short
+sessions, greedy k-means for sessions >= 15 minutes) -> refined transcript ->
+summary.
 
 Optional `LLM_NAMING=1` asks the configured LLM for evidence-backed speaker
 names; it never edits transcript text or overrides enrollment names.
 
+HTTP diarization configuration:
+
+- `LIVE_DIAR_MODE=http|helper` — live source; `http` uses the WebSocket speaker
+  tags, `helper` keeps the local C SDK.
+- `DIARIZATION_URL` — base URL of `nemo-speech serve`; derived from
+  `ASR_STREAM_URL` when omitted.
+- `DIARIZATION_MODE=streaming|offline` — final POST mode; use `streaming` for
+  long recordings.
+- `LIVE_DIAR_HTTP_READY` — set automatically by `running.sh` after `/ready`
+  reports the `diarization` capability. If it is 0, the live path uses the
+  helper.
+
+
 ## Tests
 
 ```bash
-python3 -m unittest tools/diar-web/test_global_recluster.py tools/diar-web/test_llm_enrich.py -v
+python3 -m unittest tools/diar-web/test_global_recluster.py tools/diar-web/test_llm_enrich.py tools/diar-web/test_live_diar.py -v
 python3 -m py_compile tools/diar-web/server.py tools/diar-web/global_recluster.py tools/diar-web/llm_enrich.py
 bash -n running.sh tools/diar-web/run.sh
 ```

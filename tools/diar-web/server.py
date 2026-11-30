@@ -142,6 +142,34 @@ SPEAKER_BACKEND = os.environ.get("SPEAKER_BACKEND", "auto")
 # Optional nemo-speech realtime endpoint for live draft text, e.g.
 # ws://127.0.0.1:8092/v1/audio/transcriptions/realtime (Nemotron 3.5 streaming).
 ASR_STREAM_URL = os.environ.get("ASR_STREAM_URL", "").strip()
+# Live diarization source:
+#   helper = local nemo-diar-helper C SDK (default fallback)
+#   http   = speaker tags from the nemo-speech realtime WebSocket, with final
+#            diarization through POST /v1/audio/diarizations.
+LIVE_DIAR_MODE = os.environ.get("LIVE_DIAR_MODE", "http").strip().lower()
+if LIVE_DIAR_MODE not in ("helper", "http"):
+    LIVE_DIAR_MODE = "http"
+# Base URL of `nemo-speech serve` (health/ready, file diarization). Derived
+# from ASR_STREAM_URL when not set explicitly.
+DIARIZATION_URL = os.environ.get("DIARIZATION_URL", "").strip()
+if not DIARIZATION_URL and ASR_STREAM_URL:
+    _parsed_asr = urlparse(ASR_STREAM_URL)
+    if _parsed_asr.netloc:
+        _scheme = "https" if _parsed_asr.scheme == "wss" else "http"
+        DIARIZATION_URL = f"{_scheme}://{_parsed_asr.netloc}"
+DIARIZATION_API_KEY = (
+    os.environ.get("DIARIZATION_API_KEY")
+    or os.environ.get("NEMO_SPEECH_HTTP_API_KEY", "")
+)
+DIARIZATION_MODE = os.environ.get("DIARIZATION_MODE", "streaming").strip().lower()
+if DIARIZATION_MODE not in ("streaming", "offline"):
+    DIARIZATION_MODE = "streaming"
+# Set by running.sh after checking /ready; 1 only when the HTTP server loaded
+# the diarization model. When false the live path falls back to the C helper.
+LIVE_DIAR_HTTP_READY_VALUE = os.environ.get("LIVE_DIAR_HTTP_READY")
+if LIVE_DIAR_HTTP_READY_VALUE is None:
+    LIVE_DIAR_HTTP_READY_VALUE = "1" if os.environ.get("DIARIZATION_URL") else "0"
+LIVE_DIAR_HTTP_READY = LIVE_DIAR_HTTP_READY_VALUE.lower() not in ("0", "false", "no")
 # Optional second-pass diarization on the recorded file: pyannote with a known
 # speaker count separates meeting voices better than the streaming linker.
 REFINE_DIARIZER = os.environ.get("REFINE_DIARIZER", "pyannote").strip().lower()
@@ -1318,8 +1346,34 @@ async def refine_session(
 
     diar_for_merge = state["diar"]
     used_second_pass = False
+    used_http = False
+    if LIVE_DIAR_MODE == "http" and DIARIZATION_URL and LIVE_DIAR_HTTP_READY:
+        await send(
+            ws,
+            {"type": "status", "stage": "refining", "component": "rediarize",
+             "message": "re-diarizing via nemo-speech HTTP"},
+        )
+        try:
+            second_pass = await asyncio.to_thread(
+                _http_diarize_wav,
+                str(audio_path),
+                DIARIZATION_MODE,
+                float(offline_timeout),
+            )
+            if second_pass:
+                diar_for_merge = second_pass
+                state["diar"] = second_pass
+                used_second_pass = True
+                used_http = True
+        except Exception as error:  # noqa: BLE001 - fall back to pyannote/state
+            await send(
+                ws,
+                {"type": "status", "stage": "warning", "component": "rediarize",
+                 "message": f"HTTP re-diarization failed: {error}"},
+            )
     if (
-        REFINE_DIARIZER == "pyannote"
+        not used_http
+        and REFINE_DIARIZER == "pyannote"
         and Path(SPEAKER_PYTHON).is_file()
         and Path(PYANNOTE_DIARIZATION_SCRIPT).is_file()
     ):
@@ -1345,7 +1399,7 @@ async def refine_session(
 
     recluster_stats = None
     if GLOBAL_RECLUSTER and embed_client is not None:
-        source = "pyannote" if used_second_pass else "linker"
+        source = "http" if used_http else ("pyannote" if used_second_pass else "linker")
         threshold = (
             RECLUSTER_PYANNOTE_THRESHOLD
             if used_second_pass
@@ -1443,7 +1497,7 @@ async def refine_session(
             "asr": refined,
             "diar": diar_for_merge,
             "backend": f"faster-whisper:{OFFLINE_MODEL}",
-            "rediarizer": "pyannote" if used_second_pass else "",
+            "rediarizer": "http" if used_http else ("pyannote" if used_second_pass else ""),
             "recluster": recluster_stats,
             "speaker_names": speaker_names,
             "elapsed_s": (done or {}).get("elapsed_s"),
@@ -1782,7 +1836,137 @@ async def diarize_handler(ws):
         reset_audio()
 
 
-async def relay_streaming_asr(client_ws, queue, language, prompt):
+def _speaker_turns_from_words(
+    words: list[dict], max_gap_s: float = 0.5
+) -> list[dict]:
+    """Convert realtime ASR words with speaker tags into speaker turns."""
+    turns: list[dict] = []
+    for word in words or []:
+        try:
+            speaker = int(word.get("speaker"))
+            start = float(word.get("start"))
+            end = float(word.get("end"))
+        except (TypeError, ValueError):
+            continue
+        if speaker <= 0 or end <= start:
+            continue
+        if (
+            turns
+            and turns[-1]["speaker"] == speaker
+            and start - turns[-1]["end"] <= max_gap_s
+        ):
+            turns[-1]["end"] = round(max(turns[-1]["end"], end), 3)
+        else:
+            turns.append(
+                {"start": round(start, 3), "end": round(end, 3), "speaker": speaker}
+            )
+    return turns
+
+
+def _merge_live_turns(state: dict, turns: list[dict]) -> list[dict]:
+    """Append unique HTTP speaker turns to the session diarization state."""
+    if not turns:
+        return []
+    diar = state.setdefault("diar", [])
+    seen = {
+        (
+            round(float(segment.get("start", 0.0)), 2),
+            round(float(segment.get("end", 0.0)), 2),
+            segment.get("speaker"),
+        )
+        for segment in diar
+    }
+    added = []
+    for turn in turns:
+        key = (
+            round(float(turn["start"]), 2),
+            round(float(turn["end"]), 2),
+            turn.get("speaker"),
+        )
+        if key in seen:
+            continue
+        diar.append(dict(turn))
+        seen.add(key)
+        added.append(turn)
+    if added:
+        diar.sort(key=lambda segment: (float(segment["start"]), float(segment["end"])))
+    return added
+
+
+def _http_diarize_wav(wav_path: str, mode: str, timeout: float) -> list[dict]:
+    """Run final diarization through `nemo-speech serve` HTTP API."""
+    if not DIARIZATION_URL:
+        raise RuntimeError("DIARIZATION_URL chưa cấu hình")
+    boundary = f"----meetily{time.time_ns()}"
+    with open(wav_path, "rb") as handle:
+        audio = handle.read()
+    body = bytearray()
+    body.extend(
+        (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="mode"\r\n\r\n'
+            f"{mode}\r\n"
+        ).encode("utf-8")
+    )
+    body.extend(
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{Path(wav_path).name}"\r\n'
+            "Content-Type: audio/wav\r\n\r\n"
+        ).encode("utf-8")
+    )
+    body.extend(audio)
+    body.extend(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+    headers = {
+        "Content-Type": f"multipart/form-data; boundary={boundary}",
+        "Accept": "application/json",
+    }
+    if DIARIZATION_API_KEY:
+        headers["Authorization"] = f"Bearer {DIARIZATION_API_KEY}"
+    request = urllib.request.Request(
+        DIARIZATION_URL.rstrip("/") + "/v1/audio/diarizations",
+        data=bytes(body),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")[:400]
+        raise RuntimeError(f"HTTP diarization {error.code}: {detail}") from error
+    except Exception as error:  # noqa: BLE001 - surface to refine status
+        raise RuntimeError(f"HTTP diarization failed: {error}") from error
+
+    segments = payload.get("segments")
+    if not isinstance(segments, list):
+        raise RuntimeError("HTTP diarization returned no segments")
+    output = []
+    for segment in segments:
+        try:
+            start = float(segment["start"])
+            end = float(segment["end"])
+            speaker = int(segment["speaker"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end > start:
+            output.append(
+                {"start": round(start, 3), "end": round(end, 3), "speaker": speaker}
+            )
+    if not output:
+        raise RuntimeError("HTTP diarization returned empty segments")
+    return output
+
+
+async def relay_streaming_asr(
+    client_ws,
+    queue,
+    language,
+    prompt,
+    state=None,
+    dirty=None,
+    speaker_tags=False,
+):
     """Mirror session audio to a nemo-speech realtime endpoint for draft text."""
     try:
         remote = await websockets.connect(ASR_STREAM_URL, max_size=16 * 1024 * 1024)
@@ -1803,10 +1987,25 @@ async def relay_streaming_asr(client_ws, queue, language, prompt):
         session["language"] = language
     if prompt:
         session["prompt"] = prompt
+    if speaker_tags:
+        session["word_timestamps"] = True
+        session["speaker_diarization"] = True
     await send(remote, {"type": "session.update", "session": session})
+    if speaker_tags:
+        await send(
+            client_ws,
+            {"type": "status", "stage": "ready", "component": "diar"},
+        )
 
     started = time.time()
-    state = {"text": "", "start": 0.0, "id": 0, "sent_at_s": 0.0, "audio_s": 0.0}
+    state = {
+        "text": "",
+        "start": 0.0,
+        "id": 0,
+        "sent_at_s": 0.0,
+        "audio_s": 0.0,
+        "completed": 0,
+    }
 
     async def reader():
         async for raw in remote:
@@ -1846,6 +2045,27 @@ async def relay_streaming_asr(client_ws, queue, language, prompt):
                 state["text"] = ""
                 print(f"[stream_asr] completed id={state['id']} audio={state['audio_s']:.1f}s "
                       f"chars={len(text)}", flush=True)
+                state["completed"] += 1
+                if speaker_tags and state is not None:
+                    turns = _speaker_turns_from_words(event.get("words") or [])
+                    added = _merge_live_turns(state, turns)
+                    if added and dirty is not None:
+                        dirty.set()
+                    if added:
+                        await send(
+                            client_ws,
+                            {
+                                "type": "diar-live",
+                                "source": "nemotron",
+                                "segments": added,
+                                "final": True,
+                            },
+                        )
+                        print(
+                            f"[stream_asr] speaker turns={len(added)} "
+                            f"speakers={sorted({turn['speaker'] for turn in added})}",
+                            flush=True,
+                        )
                 if text:
                     await send(
                         client_ws,
@@ -1869,6 +2089,7 @@ async def relay_streaming_asr(client_ws, queue, language, prompt):
                 )
 
     reader_task = asyncio.create_task(reader())
+    completed_before = state["completed"]
     try:
         while True:
             frames = await queue.get()
@@ -1885,6 +2106,16 @@ async def relay_streaming_asr(client_ws, queue, language, prompt):
         except ConnectionClosed:
             pass
     finally:
+        if speaker_tags:
+            # Let the server flush the final utterance and deliver its words
+            # (with speaker tags) before closing the socket.
+            deadline = asyncio.get_event_loop().time() + 5.0
+            while (
+                asyncio.get_event_loop().time() < deadline
+                and state["completed"] <= completed_before
+            ):
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(0.3)
         reader_task.cancel()
         await asyncio.gather(reader_task, return_exceptions=True)
         try:
@@ -1940,10 +2171,21 @@ async def handler(ws, path=None):
 
         await send(ws, {"type": "status", "stage": "starting"})
 
+        use_http_live = bool(
+            LIVE_DIAR_MODE == "http" and ASR_STREAM_URL and LIVE_DIAR_HTTP_READY
+        )
         if ASR_STREAM_URL:
             stream_queue = asyncio.Queue(maxsize=200)
             stream_task = asyncio.create_task(
-                relay_streaming_asr(ws, stream_queue, language, session_prompt)
+                relay_streaming_asr(
+                    ws,
+                    stream_queue,
+                    language,
+                    session_prompt,
+                    state=state,
+                    dirty=dirty,
+                    speaker_tags=use_http_live,
+                )
             )
             tasks.append(stream_task)
 
@@ -1971,7 +2213,12 @@ async def handler(ws, path=None):
         diar = None
         whisper = None
 
-        if Path(DIAR_BIN).exists():
+        if use_http_live:
+            print(
+                "[session] live diarization via nemo-speech WebSocket speaker tags",
+                flush=True,
+            )
+        elif Path(DIAR_BIN).exists():
             diar_env = dict(os.environ)
             if DIAR_LD_LIBRARY_PATH:
                 # Only the NeMo helper needs the bundled runtime libraries. The
@@ -1990,7 +2237,7 @@ async def handler(ws, path=None):
                 env=diar_env,
             )
             procs.append(diar)
-        else:
+        elif not ASR_STREAM_URL:
             await send(ws, {"type": "error", "component": "diar", "message": f"missing {DIAR_BIN}"})
 
         if Path(WHISPER_BIN).exists():
@@ -2023,7 +2270,7 @@ async def handler(ws, path=None):
                 },
             )
 
-        if not procs:
+        if not procs and not use_http_live:
             raise RuntimeError("no helpers available; build them with tools/diar-web/run.sh")
 
         if PYANNOTE_LIVE and Path(SPEAKER_PYTHON).is_file() and Path(PYANNOTE_LIVE_SCRIPT).is_file():
@@ -2084,8 +2331,10 @@ async def handler(ws, path=None):
                 print(f"[session] audio pump started for {name}", flush=True)
 
         print(
-            f"[session] start diar={diar is not None} whisper={whisper is not None} "
-            f"linker={linker is not None} language={language}",
+            f"[session] start diar={diar is not None} "
+            f"diar_mode={'http' if use_http_live else 'helper'} "
+            f"whisper={whisper is not None} linker={linker is not None} "
+            f"language={language}",
             flush=True,
         )
 
@@ -2189,6 +2438,17 @@ async def handler(ws, path=None):
                     proc.stdin.close()
                 except Exception:
                     pass
+        # Finish the HTTP ASR stream first: its .completed event carries the
+        # final speaker tags, which the offline merge/refine below must see.
+        if stream_queue is not None and stream_task is not None:
+            try:
+                stream_queue.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
+            try:
+                await asyncio.wait_for(stream_task, timeout=8)
+            except Exception:  # noqa: BLE001 - draft relay is best effort
+                pass
         if read_tasks:
             try:
                 await asyncio.wait_for(
@@ -2233,15 +2493,6 @@ async def handler(ws, path=None):
 
         if embed_client is not None:
             await embed_client.close()
-        if stream_queue is not None and stream_task is not None:
-            try:
-                stream_queue.put_nowait(None)
-            except asyncio.QueueFull:
-                pass
-            try:
-                await asyncio.wait_for(stream_task, timeout=5)
-            except Exception:  # noqa: BLE001 - draft relay is best effort
-                pass
         for proc in procs:
             await terminate_helper(proc)
         for task in tasks:

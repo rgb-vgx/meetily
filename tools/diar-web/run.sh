@@ -82,6 +82,12 @@ export REFINE_DIARIZER="${REFINE_DIARIZER:-pyannote}"
 # utterances when it disagrees with the streaming diarization. Off by default
 # until it has been validated on real recordings.
 export PYANNOTE_LIVE="${PYANNOTE_LIVE:-0}"
+# Live diarization source: http (nemo-speech WebSocket speaker tags) or helper
+# (local nemo-diar-helper C SDK). running.sh sets LIVE_DIAR_HTTP_READY=1 only
+# when the HTTP server actually loaded a diarization model.
+export LIVE_DIAR_MODE="${LIVE_DIAR_MODE:-http}"
+export LIVE_DIAR_HTTP_READY="${LIVE_DIAR_HTTP_READY:-0}"
+export DIARIZATION_MODE="${DIARIZATION_MODE:-streaming}"
 # After stop, revisit the whole session and merge identities the live linker
 # split (long-meeting drift). Speech activity is never changed; only speaker
 # labels are merged, and concurrent voices are never merged.
