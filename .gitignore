@@ -1,89 +1,26 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-/experiments
-
-# dependencies
-/node_modules
-**/models
-/.pnp
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
-*.mp4
-
-# testing
-/coverage
-/dist
-
-# next.js
-/.next/
-/out/
-
-# production
-/build
-
-# misc
+# OS / editor
 .DS_Store
-*.pem
-
-# debug
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
-
-# env files (can opt-in for committing if needed)
-.env
-
-# vercel
-.vercel
-
-# typescript
-*.tsbuildinfo
-next-env.d.ts
-
-# Audio files
-*.wav
-
-# Large media files
-docs/demo.mov
-docs/demo.gif
-
-
-meeting_minutes.db
-
-# Added by Task Master AI
-# Logs
-logs
-*.log
-dev-debug.log
-# Dependency directories
-node_modules/
-# Environment variables
-.env
-# Editor directories and files
 .idea
 .vscode
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-experiments/
-.cursor/
-target/
+*.swp
 
-frontend/src-tauri/binaries/
-# local test artifacts
-docs/~$*
-tools/nemo-diar-helper/nemo-diar-helper
-
-# Python caches
+# Python
 __pycache__/
 *.pyc
 
-# Local run secrets (HF_TOKEN, OPENCODE_API_KEY, ...)
+# Rust
+target/
+
+# Local service secrets and artifacts
 running.env
+.env
+tools/diar-web/.token
+tools/diar-web/certs/
+tools/diar-web/recordings/
+tools/nemo-diar-helper/nemo-diar-helper
+
+# Models and audio data (keep local)
+**/models/
+*.wav
+*.mp4
+docs/~$*

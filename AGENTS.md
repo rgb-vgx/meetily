@@ -1,77 +1,65 @@
-# Agent Guide for Meetily
+# Agent Guide — Meeting-Note Service
 
 These instructions apply to AI coding agents working in this repository.
 
 ## Project Overview
 
-- Meetily is a desktop application for recording meetings, transcribing audio, and generating summaries.
-- The supported app lives in `frontend/`: Next.js/React provides the UI, and the Rust/Tauri core handles native behavior, audio, persistence, transcription, and summary orchestration.
-- Local transcription uses Whisper or Parakeet. Summaries use the configured local or cloud provider; do not assume every provider runs locally.
-- Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
-- `backend/` is an unsupported legacy archive, not a runtime dependency or a place to add new application behavior. Its FastAPI/CORS behavior is not a supported production API.
-
-See [architecture and audio pipeline](docs/architecture.md), including [frontend/native communication](docs/architecture.md#frontend-and-native-communication) and [model management](docs/architecture.md#transcription-and-model-management).
+- This is the service-only fork of Meetily: a self-hosted web test harness for
+  Vietnamese meeting transcription, diarization, speaker attribution and
+  summaries.
+- The supported runtime is `tools/diar-web/`: a Python WebSocket service plus a
+  browser UI. Sidecars provide Nemotron diarization, faster-whisper ASR and
+  speaker embeddings.
+- The desktop app (Next.js/Tauri) has been removed from this fork. Do not add
+  desktop or Tauri code back.
+- `backend/` is an unsupported legacy FastAPI archive; it is not a runtime
+  dependency and must not be extended.
+- Audio and transcripts are private. Use synthetic or redacted data in tests,
+  logs and commits.
 
 ## Development Commands
 
-Use pnpm 9.15.9. Run these commands from `frontend/`:
-
-Before running desktop dev/build commands, complete the [first-run sidecar setup](docs/BUILDING.md#first-run-sidecar-setup). Installing frontend dependencies alone does not stage `llama-helper`.
+Run from the repository root:
 
 | Command | Purpose |
 | --- | --- |
-| `pnpm install --frozen-lockfile` | Install the committed dependency set |
-| `pnpm run tauri:dev` | Run the full desktop app |
-| `pnpm run tauri:build` | Build the desktop app for production |
-
-Use the Tauri app for development and validation; a standalone Next.js server does not exercise native commands, audio, or permissions.
-
-See [build and platform setup](docs/BUILDING.md), [development commands and debugging](docs/BUILDING.md#development-commands-and-debugging), and [GPU acceleration](docs/GPU_ACCELERATION.md) for prerequisites and platform-specific options. After sidecar preparation, prefer the package scripts over clean-run wrappers, which can remove dependencies and generated output.
-
-## Working in This Repository
-
-- Read the relevant source before editing and follow existing patterns. Keep changes focused on the requested problem.
-- Implement native behavior through existing Rust services and Tauri commands/events. Check callers and listeners when changing an interface.
-- Check source and configuration before repeating technical examples or assumptions from documentation.
-
-## Engineering Guardrails
-
-- Preserve both audio outputs: recordings receive mixed audio, while transcription receives VAD-selected speech. A change to one path must not silently break the other.
-- Preserve sample-rate conversions and the channel-drain/flush behavior during recording shutdown. Read the current pipeline and VAD implementation rather than assuming timing constants.
-- Follow existing shared-state synchronization and async boundaries. Do not block async tasks or audio callbacks with expensive work.
-- Use `perf_debug!()` and `perf_trace!()` for hot-path logging that should disappear in release builds. Keep pipeline and worker diagnostics aggregated rather than adding per-chunk logs.
-- Reuse `AudioBufferPool` where applicable instead of adding avoidable audio-buffer allocations.
-- Use Tauri path APIs for application files; do not hardcode platform-specific paths. Preserve platform permission handling.
-- Use "microphone" and "system" consistently for audio-device roles. Keep errors user-friendly and logs diagnostic without exposing private meeting content.
+| `./running.sh` | Set up sidecars and start the HTTPS/WSS service |
+| `python3 -m unittest tools/diar-web/test_global_recluster.py tools/diar-web/test_llm_enrich.py -v` | Unit tests for the new speaker-resolution code |
+| `python3 -m py_compile tools/diar-web/server.py tools/diar-web/global_recluster.py tools/diar-web/llm_enrich.py` | Python syntax check |
+| `bash -n running.sh tools/diar-web/run.sh` | Shell syntax check |
+| `python3 benchmark/scripts/eval_recluster.py ...` | Baseline vs re-clustering benchmark |
 
 ## Source Map
 
 | Area | Start here |
 | --- | --- |
-| Tauri entry point and command registration | [lib.rs](frontend/src-tauri/src/lib.rs) |
-| Meeting persistence | [database/](frontend/src-tauri/src/database/) |
-| Recording commands and lifecycle | [recording_commands.rs](frontend/src-tauri/src/audio/recording_commands.rs), [recording_manager.rs](frontend/src-tauri/src/audio/recording_manager.rs) |
-| Device discovery and platform configuration | [devices/](frontend/src-tauri/src/audio/devices/) |
-| Audio permissions | [permissions.rs](frontend/src-tauri/src/audio/permissions.rs) |
-| Audio capture | [capture/](frontend/src-tauri/src/audio/capture/) |
-| Mixing, resampling, and VAD | [pipeline.rs](frontend/src-tauri/src/audio/pipeline.rs), [vad.rs](frontend/src-tauri/src/audio/vad.rs) |
-| Recording output | [recording_saver.rs](frontend/src-tauri/src/audio/recording_saver.rs) |
-| Transcription providers and workers | [transcription/](frontend/src-tauri/src/audio/transcription/) |
-| Whisper model loading and acceleration | [whisper_engine/](frontend/src-tauri/src/whisper_engine/) |
-| Parakeet model loading and inference | [parakeet_engine/](frontend/src-tauri/src/parakeet_engine/) |
-| Summary providers and orchestration | [summary/](frontend/src-tauri/src/summary/) |
-| Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
+| WebSocket server, pipeline orchestration, offline refine, summary | [server.py](tools/diar-web/server.py) |
+| Live speaker linker | [speaker_linker.py](tools/diar-web/speaker_linker.py) |
+| Offline global re-clustering | [global_recluster.py](tools/diar-web/global_recluster.py) |
+| Evidence-validated LLM speaker naming | [llm_enrich.py](tools/diar-web/llm_enrich.py) |
+| Browser UI | [static/](tools/diar-web/static/) |
+| Service configuration | [run.sh](tools/diar-web/run.sh), [running.sh](running.sh) |
+| Benchmark | [benchmark/](benchmark/) |
+
+## Engineering Guardrails
+
+- Preserve the two audio consumers: mixed audio is recorded to WAV, while
+  VAD-selected speech goes to ASR. Do not let one path break the other.
+- Do not change speaker activity when re-clustering; only relabel speakers.
+- Never merge concurrent speakers (cannot-link on overlap).
+- Keep LLM stages evidence-constrained; never let an LLM rewrite transcript
+  text or overwrite enrollment names.
+- Do not block the audio/event loop with model work; use the existing sidecars
+  and async boundaries.
+- Keep errors user-friendly and logs free of meeting content or secrets.
+- Use Tauri paths? There is no Tauri app anymore; use normal service paths and
+  environment variables.
 
 ## Verification and Privacy
 
-- Exercise the changed path in the Tauri app when application behavior changes. Check relevant platform permissions, devices, and models for native/audio work.
-- Use existing frontend tests under `frontend/tests/` and Rust tests for the affected subsystem. Inspect their runner and configuration before choosing commands; do not assume a `pnpm test` script exists.
-- For documentation-only changes, check links and any changed commands or configuration rather than building the app unnecessarily.
-- Report exactly what ran, observed results, the platform, and what remains untested. Never invent build, test, or hardware results.
-- Use synthetic or redacted reproduction data. Never share private recordings, transcripts, credentials, or unredacted logs and attachments.
-
-## Issues, PRs, and Authorization
-
-- When preparing an issue or PR, read and follow [CONTRIBUTING.md](CONTRIBUTING.md) for duplicate searches, coordination with existing work, branch targets, review expectations, and submission requirements. Local-only edits and investigations do not require a GitHub duplicate search.
-- Do not commit, push, create issues or PRs, or post comments without explicit user authorization for that action. Permission to edit locally is not permission to publish.
-- Before requesting publication authorization, provide related issue/PR links, a concise change explanation, verification results, and known limitations.
+- Run the unit tests, `py_compile` and `bash -n` for changed code.
+- Exercise the changed path in the service when behavior changes; report the
+  platform, models and hardware used.
+- Never commit recordings, transcripts, voiceprints, `running.env`, tokens or
+  model weights.
+- Do not commit or push without explicit authorization for that action.
