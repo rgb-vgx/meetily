@@ -189,6 +189,23 @@ python3 benchmark/scripts/eval_recluster.py \
   --cache-dir /tmp/meetily-recluster-eval --mode auto
 ```
 
+Word-level speaker metrics (cpWER, windowed tcpWER, SCA/MAE) run without
+MeetEval or torch:
+
+```bash
+python3 benchmark/scripts/eval_wordspeaker.py \
+  --ref-json test/synthetic/diar-bench/clips/stress10.json \
+  --rttm /tmp/nemo_final_stress10.rttm \
+  --asr-json /tmp/stress10.asr.json \
+  --out benchmark/results/pipeline/stress10_wordspeaker.json
+```
+
+`tcpwer_w30`/`tcpwer_w60` are independent per-window cpWER values, not a
+bit-identical MeetEval tcpWER. On synthetic stress10 with the same ASR words,
+cpWER is MSDD 48.2 %, live Nemotron + linker 53.8 %, full-file Nemotron 61.3 %
+(8 slots collapse two speakers); see
+`benchmark/results/pipeline/stress10_wordspeaker.json`.
+
 The benchmark uses synthetic TTS meetings and a small number of real
 recordings; results on real long meetings still need validation.
 

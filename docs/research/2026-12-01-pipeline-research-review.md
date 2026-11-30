@@ -55,4 +55,8 @@ Không nên đổi model ngay; nên sửa correctness của live/final identity 
   Đo trên stress10/long20: DER 31,2/27,5; purity 86,9/87,6; chỉ 8 identity (chạm
   cap slot). Nhanh (RTF 0,003) nhưng kém MSDD (8,0) và live+linker (14,8) nên
   chỉ là lựa chọn opt-in, `auto` không chọn.
-- Còn lại: P1.4 TFAF-lite, P1.14 metric MeetEval, P1.17 VietASR.
+- P1.14: `benchmark/scripts/eval_wordspeaker.py` tính cpWER (Hungarian, khớp
+  brute force trong unit test), tcpWER xấp xỉ theo cửa sổ 30/60 s, SCA/MAE.
+  Stress10 (ASR small, cùng word): cpWER MSDD 48,2 % < live+linker 53,8 % <
+  full-file Nemotron 61,3 %; nemo_full chỉ 8 identity nên mất 2 người.
+- Còn lại: P1.4 TFAF-lite, P1.17 VietASR.

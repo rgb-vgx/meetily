@@ -28,6 +28,7 @@ Run from the repository root:
 | `python3 -m py_compile tools/diar-web/server.py tools/diar-web/global_recluster.py tools/diar-web/llm_enrich.py` | Python syntax check |
 | `bash -n running.sh tools/diar-web/run.sh` | Shell syntax check |
 | `python3 benchmark/scripts/eval_recluster.py ...` | Baseline vs re-clustering benchmark |
+| `python3 -m unittest benchmark/scripts/test_eval_wordspeaker.py` | cpWER/tcpWER/SCA metric tests |
 
 ## Source Map
 

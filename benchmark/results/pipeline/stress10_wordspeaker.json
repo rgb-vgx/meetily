@@ -1,0 +1,131 @@
+{
+  "msdd": {
+    "cpwer": {
+      "wer": 0.482,
+      "errors": 314,
+      "ref_tokens": 652,
+      "mapping": {
+        "S01": "speaker_6",
+        "S02": "speaker_2",
+        "S03": "speaker_3",
+        "S04": "speaker_0",
+        "S05": "speaker_7",
+        "S06": "speaker_5",
+        "S07": "speaker_1",
+        "S08": "speaker_8",
+        "S09": "speaker_4",
+        "S10": "speaker_9"
+      }
+    },
+    "speaker_count": {
+      "sca": 1.0,
+      "mae": 0.0,
+      "samples": 1
+    },
+    "ref_speakers": 10,
+    "hyp_speakers": 11,
+    "ref_tokens": 652,
+    "hyp_tokens": 514,
+    "unknown_tokens": 5,
+    "tcpwer_w30": {
+      "wer": 0.502,
+      "errors": 327,
+      "ref_tokens": 652,
+      "windows": 7,
+      "window_s": 30.0
+    },
+    "tcpwer_w60": {
+      "wer": 0.491,
+      "errors": 320,
+      "ref_tokens": 652,
+      "windows": 4,
+      "window_s": 60.0
+    }
+  },
+  "nemo_full": {
+    "cpwer": {
+      "wer": 0.613,
+      "errors": 400,
+      "ref_tokens": 652,
+      "mapping": {
+        "S01": "speaker_1",
+        "S02": "speaker_2",
+        "S03": "speaker_3",
+        "S04": "speaker_4",
+        "S05": "speaker_5",
+        "S06": "speaker_6",
+        "S07": "speaker_8",
+        "S08": "speaker_7",
+        "S09": "∅"
+      }
+    },
+    "speaker_count": {
+      "sca": 0.0,
+      "mae": 2.0,
+      "samples": 1
+    },
+    "ref_speakers": 10,
+    "hyp_speakers": 9,
+    "ref_tokens": 652,
+    "hyp_tokens": 514,
+    "unknown_tokens": 65,
+    "tcpwer_w30": {
+      "wer": 0.595,
+      "errors": 388,
+      "ref_tokens": 652,
+      "windows": 7,
+      "window_s": 30.0
+    },
+    "tcpwer_w60": {
+      "wer": 0.626,
+      "errors": 408,
+      "ref_tokens": 652,
+      "windows": 4,
+      "window_s": 60.0
+    }
+  },
+  "linked": {
+    "cpwer": {
+      "wer": 0.538,
+      "errors": 351,
+      "ref_tokens": 652,
+      "mapping": {
+        "S01": "spk1",
+        "S02": "spk2",
+        "S03": "spk3",
+        "S04": "spk4",
+        "S05": "spk5",
+        "S06": "spk6",
+        "S07": "spk7",
+        "S08": "spk8",
+        "S09": "spk10",
+        "S10": "spk9"
+      }
+    },
+    "speaker_count": {
+      "sca": 1.0,
+      "mae": 0.0,
+      "samples": 1
+    },
+    "ref_speakers": 10,
+    "hyp_speakers": 11,
+    "ref_tokens": 652,
+    "hyp_tokens": 514,
+    "unknown_tokens": 27,
+    "tcpwer_w30": {
+      "wer": 0.521,
+      "errors": 340,
+      "ref_tokens": 652,
+      "windows": 7,
+      "window_s": 30.0
+    },
+    "tcpwer_w60": {
+      "wer": 0.52,
+      "errors": 339,
+      "ref_tokens": 652,
+      "windows": 4,
+      "window_s": 60.0
+    }
+  },
+  "_note": "stress10 (206 s, 10 speakers), ASR=faster-whisper-small words; cpWER exact, tcpWER_* = windowed cpWER approximation; unknown_tokens are hyp tokens with no diarization segment"
+}
