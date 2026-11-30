@@ -34,8 +34,9 @@ class LinkerConfig:
     min_speech_s: float = 1.5
     # A slot must disagree with its current identity for this long before we
     # create a new identity. One noisy/overlapping segment must not invent a
-    # phantom speaker.
-    new_speaker_s: float = 5.0
+    # phantom speaker. 15 s is the fold-back policy validated on long20:
+    # 12 -> 10 identities and purity 80.7 -> 84.8 at ~equal DER.
+    new_speaker_s: float = 15.0
     # A long segment that is clearly unlike the slot's current identity can
     # split immediately; waiting is only needed for ambiguous/noisy cases.
     strong_mismatch: float = 0.20
@@ -54,6 +55,11 @@ class LinkerConfig:
     min_segment_s: float = 0.35
     # Two slots active together for this long are two people (cannot-link).
     cannot_link_overlap_s: float = 2.0
+    # Embed only the largest non-overlapped span of a segment. A segment that
+    # overlaps another speaker contains a voice mixture and poisons the bank.
+    # Off by default: on long20 it produced 13 identities / DER 19.9 vs 12 /
+    # 19.8 for the full segment, so keep it as an opt-in A/B knob.
+    clean_embedding: bool = False
     # Keep the embedding cache bounded per session.
     cache_limit: int = 4000
 
@@ -114,6 +120,46 @@ class SpeakerLinker:
         if merged is not None:
             self.bank[identity] = merged
             self.bank_weights[identity] = total
+
+    def _clean_span(
+        self, segment: dict, segments: list[dict]
+    ) -> tuple[float, float]:
+        """Largest sub-span not overlapped by a different raw slot."""
+        if not self.cfg.clean_embedding:
+            return float(segment.get("start", 0.0)), float(segment.get("end", 0.0))
+        start = float(segment.get("start", 0.0))
+        end = float(segment.get("end", 0.0))
+        own_slot = int(segment.get("_slot", -1))
+        intervals: list[tuple[float, float]] = []
+        for other in segments:
+            if other is segment:
+                continue
+            if int(other.get("_slot", -1)) == own_slot:
+                continue
+            overlap_start = max(start, float(other.get("start", 0.0)))
+            overlap_end = min(end, float(other.get("end", 0.0)))
+            if overlap_end > overlap_start:
+                intervals.append((overlap_start, overlap_end))
+        if not intervals:
+            return start, end
+        intervals.sort()
+        best = None
+        cursor = start
+        for left, right in intervals:
+            if left > cursor:
+                candidate = (cursor, min(left, end))
+                if best is None or candidate[1] - candidate[0] > best[1] - best[0]:
+                    best = candidate
+            cursor = max(cursor, right)
+            if cursor >= end:
+                break
+        if cursor < end:
+            candidate = (cursor, end)
+            if best is None or candidate[1] - candidate[0] > best[1] - best[0]:
+                best = candidate
+        if best is None or best[1] - best[0] < self.cfg.min_segment_s:
+            return start, end
+        return best
 
     def _overlaps_other_slot(
         self,
@@ -199,8 +245,16 @@ class SpeakerLinker:
         else:
             # Embedding disagreement alone is not enough to invent a speaker:
             # the same voice changes with noise/level and would be split in
-            # two. Keep the slot identity; a genuine extra speaker sharing the
-            # slot is separated later by clustering, once all 8 slots are used.
+            # two. Accumulate disagreement and only fold back a new identity
+            # after new_speaker_s seconds of evidence.
+            self.pending_new[slot] = self.pending_new.get(slot, 0.0) + duration
+            if self.pending_new[slot] >= self.cfg.new_speaker_s:
+                new_identity = self._new_identity()
+                self.slot_identity[slot] = new_identity
+                self.pending_new[slot] = 0.0
+                self.bank[new_identity] = embedding.copy()
+                self.bank_weights[new_identity] = max(0.1, duration)
+                return new_identity
             chosen = current
 
         self.slot_identity[slot] = chosen
@@ -332,13 +386,18 @@ class SpeakerLinker:
 
         output: list[dict] = []
         latest = float(getattr(audio, "latest_time", 0.0))
-        for raw in sorted(segments, key=lambda item: float(item.get("start", 0.0))):
+        prepared: list[dict] = []
+        for raw in segments:
             segment = dict(raw)
             try:
                 slot = int(segment.get("speaker", 0))
             except (TypeError, ValueError):
                 slot = 0
             segment["_slot"] = slot
+            prepared.append(segment)
+        prepared.sort(key=lambda item: float(item.get("start", 0.0)))
+        for segment in prepared:
+            slot = int(segment["_slot"])
             start = float(segment.get("start", 0.0))
             end = float(segment.get("end", 0.0))
             duration = max(0.0, end - start)
@@ -350,7 +409,8 @@ class SpeakerLinker:
                 key = (round(start, 2), round(end, 2), slot)
                 embedding = self.cache.get(key)
                 if embedding is None:
-                    samples = audio.slice(start, end)
+                    clean_start, clean_end = self._clean_span(segment, prepared)
+                    samples = audio.slice(clean_start, clean_end)
                     if samples is not None and samples.size >= int(0.20 * 16000):
                         embedding = _unit(await self.embed(samples))
                     if embedding is not None:
