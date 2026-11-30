@@ -77,7 +77,16 @@ export FW_PARTIAL_MODEL="${FW_PARTIAL_MODEL:-Systran/faster-whisper-small}"
 # After stop, re-diarize the recording with pyannote (known speaker count from
 # the page improves role separation on real meeting audio). Set to "none" to
 # keep the live Nemotron segments in the refined transcript.
-export REFINE_DIARIZER="${REFINE_DIARIZER:-pyannote}"
+export REFINE_DIARIZER="${REFINE_DIARIZER:-auto}"
+# Offline MSDD/TS-VAD backend. Point MSDD_PYTHON at a NeMo 2.6 venv; `auto`
+# prefers MSDD, then HTTP diarization, then pyannote.
+export MSDD_PYTHON="${MSDD_PYTHON:-$HOME/.local/share/meetily-msdd-venv/bin/python}"
+export MSDD_SCRIPT="${MSDD_SCRIPT:-$WEB/msdd_diarize.py}"
+export MSDD_MODEL="${MSDD_MODEL:-diar_msdd_telephonic}"
+export MSDD_VAD_MODEL="${MSDD_VAD_MODEL:-vad_multilingual_marblenet}"
+export MSDD_DEVICE="${MSDD_DEVICE:-cuda}"
+export MSDD_MAX_SPEAKERS="${MSDD_MAX_SPEAKERS:-20}"
+export MSDD_TIMEOUT="${MSDD_TIMEOUT:-7200}"
 # Optional live shadow correction: a warm pyannote worker relabels older
 # utterances when it disagrees with the streaming diarization. Off by default
 # until it has been validated on real recordings.

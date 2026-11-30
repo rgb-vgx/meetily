@@ -36,6 +36,7 @@ Run from the repository root:
 | WebSocket server, pipeline orchestration, offline refine, summary | [server.py](tools/diar-web/server.py) |
 | Live speaker linker (helper mode) | [speaker_linker.py](tools/diar-web/speaker_linker.py) |
 | Live HTTP speaker tags and final HTTP diarization | [server.py](tools/diar-web/server.py), [running.sh](running.sh) |
+| Offline NeMo MSDD/TS-VAD final diarization | [msdd_diarize.py](tools/diar-web/msdd_diarize.py) |
 | Offline global re-clustering | [global_recluster.py](tools/diar-web/global_recluster.py) |
 | Evidence-validated LLM speaker naming | [llm_enrich.py](tools/diar-web/llm_enrich.py) |
 | Browser UI | [static/](tools/diar-web/static/) |
@@ -53,6 +54,9 @@ Run from the repository root:
 - In `LIVE_DIAR_MODE=http`, do not spawn the local diar helper; the realtime
   ASR WebSocket is the live diarization source. Fall back to the helper only
   when `/ready` does not report the `diarization` capability.
+- Final `REFINE_DIARIZER=auto` prefers MSDD. MSDD is offline and slow; never put
+  it on the live path. Keep HTTP/pyannote as fallback. Do not re-cluster MSDD
+  output with the generic merge/k-means pass.
 - Do not block the audio/event loop with model work; use the existing sidecars
   and async boundaries.
 - Keep errors user-friendly and logs free of meeting content or secrets.

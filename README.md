@@ -57,14 +57,31 @@ speaker tags come from the `nemo-speech serve` realtime WebSocket
 the service falls back to the local `nemo-diar-helper` C SDK. Uploaded files
 are unlimited (spooled to disk) and played back while streaming.
 
-After stop: large-v3 offline ASR -> final diarization via
-`POST /v1/audio/diarizations` when HTTP diarization is ready (pyannote fallback
-otherwise) -> constrained global speaker re-clustering (`merge` for short
-sessions, greedy k-means for sessions >= 15 minutes) -> refined transcript ->
-summary.
+After stop: large-v3 offline ASR -> final diarization. With
+`REFINE_DIARIZER=auto` (default), the service prefers NeMo MSDD/TS-VAD when its
+venv is available, then `POST /v1/audio/diarizations`, then pyannote. MSDD is
+the accurate offline path for meetings with more than eight speakers; it is
+slow and runs only after stop. Then constrained global speaker re-clustering
+(`merge` for short sessions, greedy k-means for sessions >= 15 minutes) ->
+refined transcript -> summary.
 
 Optional `LLM_NAMING=1` asks the configured LLM for evidence-backed speaker
 names; it never edits transcript text or overrides enrollment names.
+
+Offline MSDD configuration:
+
+- `REFINE_DIARIZER=auto|msdd|http|pyannote|none` — final backend; `auto`
+  prefers MSDD, then HTTP, then pyannote.
+- `MSDD_PYTHON` — NeMo 2.6 venv python (default
+  `~/.local/share/meetily-msdd-venv/bin/python`).
+- `MSDD_SCRIPT` — `tools/diar-web/msdd_diarize.py`.
+- `MSDD_MODEL` / `MSDD_VAD_MODEL` — `diar_msdd_telephonic` /
+  `vad_multilingual_marblenet`.
+- `MSDD_MAX_SPEAKERS`, `MSDD_TIMEOUT`, `MSDD_DEVICE`.
+- The MSDD venv needs NeMo 2.6 (NeMo 3 removed MSDD), `numpy>=2` and
+  `pyarrow>=20`; first run downloads the checkpoints to `~/.cache/torch/NeMo`.
+- MSDD output is already a trained global/overlap-aware pass, so the service
+  skips the generic merge/k-means re-clustering for MSDD results.
 
 HTTP diarization configuration:
 
@@ -77,6 +94,37 @@ HTTP diarization configuration:
 - `LIVE_DIAR_HTTP_READY` — set automatically by `running.sh` after `/ready`
   reports the `diarization` capability. If it is 0, the live path uses the
   helper.
+
+OpenAI-style file diarization API (served by `nemo-speech serve`):
+
+```bash
+# 127.0.0.1:8092 is the default NEMO_ASR_PORT started by running.sh.
+curl -sS -X POST http://127.0.0.1:8092/v1/audio/diarizations \
+  --form-string "mode=streaming" \
+  -F "file=@meeting.wav;type=audio/wav"
+```
+
+Response:
+
+```json
+{"segments": [{"start": 1.371, "end": 8.959, "speaker": 1}]}
+```
+
+- `mode=offline` is limited to about 6 minutes per request by the Nemotron
+  diarization position limit; use `mode=streaming` for meeting-length audio.
+- With `--diar-model /path/Nemotron-3-Diarization.q8_0.gguf` the endpoint keeps
+  up to 8 speaker slots. The bundled Sortformer model is 4-speaker only.
+- Add `--api-key KEY` to `nemo-speech serve` and set
+  `DIARIZATION_API_KEY=KEY` for the diar-web client.
+- The benchmark smoke test can use this endpoint directly:
+
+```bash
+PYTHONPATH=benchmark/scripts /tmp/vieneu-venv/bin/python -m meeting_dataset.pilot_eval \
+  --dataset-root test/synthetic/meeting-tts-20261130 --meetings mtg_004 \
+  --diar-url http://127.0.0.1:8092
+```
+
+`--diar-mode auto` uses offline for <=5 minutes and streaming for longer audio.
 
 
 ## Tests

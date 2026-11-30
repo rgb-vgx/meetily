@@ -170,9 +170,27 @@ LIVE_DIAR_HTTP_READY_VALUE = os.environ.get("LIVE_DIAR_HTTP_READY")
 if LIVE_DIAR_HTTP_READY_VALUE is None:
     LIVE_DIAR_HTTP_READY_VALUE = "1" if os.environ.get("DIARIZATION_URL") else "0"
 LIVE_DIAR_HTTP_READY = LIVE_DIAR_HTTP_READY_VALUE.lower() not in ("0", "false", "no")
-# Optional second-pass diarization on the recorded file: pyannote with a known
-# speaker count separates meeting voices better than the streaming linker.
-REFINE_DIARIZER = os.environ.get("REFINE_DIARIZER", "pyannote").strip().lower()
+# Final offline diarization backend:
+#   auto     = MSDD if its venv exists, then HTTP diarization, then pyannote
+#   msdd     = NeMo MSDD/TS-VAD (best for >8 speakers, slow)
+#   http     = POST /v1/audio/diarizations on nemo-speech serve
+#   pyannote = local pyannote 3.1 worker
+#   none     = keep the live diarization snapshot
+REFINE_DIARIZER = os.environ.get("REFINE_DIARIZER", "auto").strip().lower()
+if REFINE_DIARIZER not in ("auto", "msdd", "http", "pyannote", "none"):
+    REFINE_DIARIZER = "auto"
+MSDD_PYTHON = os.environ.get(
+    "MSDD_PYTHON",
+    str(Path.home() / ".local/share/meetily-msdd-venv/bin/python"),
+)
+MSDD_SCRIPT = os.environ.get("MSDD_SCRIPT", str(ROOT / "msdd_diarize.py"))
+MSDD_MODEL = os.environ.get("MSDD_MODEL", "diar_msdd_telephonic")
+MSDD_VAD_MODEL = os.environ.get(
+    "MSDD_VAD_MODEL", "vad_multilingual_marblenet"
+)
+MSDD_DEVICE = os.environ.get("MSDD_DEVICE", "cuda")
+MSDD_MAX_SPEAKERS = int(os.environ.get("MSDD_MAX_SPEAKERS", "20"))
+MSDD_TIMEOUT = int(os.environ.get("MSDD_TIMEOUT", "7200"))
 # Live shadow correction: a warm pyannote worker re-checks the last window and
 # relabels older utterances when it disagrees with the streaming diarization.
 PYANNOTE_LIVE = os.environ.get("PYANNOTE_LIVE", "0").lower() not in ("0", "false", "no")
@@ -996,6 +1014,64 @@ async def terminate_helper(proc):
             proc.kill()
 
 
+def _msdd_diarize_wav(
+    wav_path: str,
+    num_speakers,
+    max_speakers: int,
+    timeout: float,
+) -> list[dict]:
+    """Run NeMo MSDD/TS-VAD offline through msdd_diarize.py."""
+    if not Path(MSDD_PYTHON).is_file():
+        raise RuntimeError(f"MSDD python not found: {MSDD_PYTHON}")
+    if not Path(MSDD_SCRIPT).is_file():
+        raise RuntimeError(f"MSDD worker not found: {MSDD_SCRIPT}")
+    cmd = [
+        MSDD_PYTHON,
+        MSDD_SCRIPT,
+        "--audio",
+        wav_path,
+        "--model",
+        MSDD_MODEL,
+        "--vad-model",
+        MSDD_VAD_MODEL,
+        "--device",
+        MSDD_DEVICE,
+        "--max-speakers",
+        str(int(max_speakers)),
+    ]
+    if num_speakers:
+        cmd += ["--num-speakers", str(int(num_speakers))]
+    proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    segments = None
+    for line in proc.stdout.decode("utf-8", "replace").splitlines():
+        if not line.startswith("RESULT "):
+            continue
+        try:
+            payload = json.loads(line[len("RESULT ") :])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(payload.get("segments"), list):
+            segments = payload["segments"]
+    if segments is None:
+        detail = proc.stderr.decode("utf-8", "replace")[-800:]
+        raise RuntimeError(f"MSDD returned no RESULT: {detail}")
+    output = []
+    for segment in segments:
+        try:
+            start = float(segment["start"])
+            end = float(segment["end"])
+            speaker = int(segment["speaker"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end > start:
+            output.append(
+                {"start": round(start, 3), "end": round(end, 3), "speaker": speaker}
+            )
+    if not output:
+        raise RuntimeError("MSDD returned empty segments")
+    return output
+
+
 def _pyannote_diarize_wav(wav_path: str, num_speakers=None) -> list[dict]:
     """Run pyannote on a 16 kHz WAV and return merged speaker segments."""
     cmd = [SPEAKER_PYTHON, PYANNOTE_DIARIZATION_SCRIPT, "--audio", wav_path]
@@ -1347,7 +1423,51 @@ async def refine_session(
     diar_for_merge = state["diar"]
     used_second_pass = False
     used_http = False
-    if LIVE_DIAR_MODE == "http" and DIARIZATION_URL and LIVE_DIAR_HTTP_READY:
+    used_msdd = False
+    msdd_available = Path(MSDD_PYTHON).is_file() and Path(MSDD_SCRIPT).is_file()
+    if REFINE_DIARIZER == "msdd" and not msdd_available:
+        await send(
+            ws,
+            {
+                "type": "status",
+                "stage": "warning",
+                "component": "rediarize",
+                "message": f"MSDD unavailable ({MSDD_PYTHON}); keeping live diarization",
+            },
+        )
+    if REFINE_DIARIZER in ("auto", "msdd") and msdd_available:
+        msdd_timeout = max(MSDD_TIMEOUT, int(duration_s * 4 + 300))
+        await send(
+            ws,
+            {"type": "status", "stage": "refining", "component": "rediarize",
+             "message": "re-diarizing with NeMo MSDD/TS-VAD"},
+        )
+        try:
+            second_pass = await asyncio.to_thread(
+                _msdd_diarize_wav,
+                str(audio_path),
+                expected_speakers,
+                MSDD_MAX_SPEAKERS,
+                float(msdd_timeout),
+            )
+            if second_pass:
+                diar_for_merge = second_pass
+                state["diar"] = second_pass
+                used_second_pass = True
+                used_msdd = True
+        except Exception as error:  # noqa: BLE001 - auto falls back below
+            await send(
+                ws,
+                {"type": "status", "stage": "warning", "component": "rediarize",
+                 "message": f"MSDD re-diarization failed: {error}"},
+            )
+    if (
+        not used_second_pass
+        and REFINE_DIARIZER in ("auto", "http")
+        and LIVE_DIAR_MODE == "http"
+        and DIARIZATION_URL
+        and LIVE_DIAR_HTTP_READY
+    ):
         await send(
             ws,
             {"type": "status", "stage": "refining", "component": "rediarize",
@@ -1372,8 +1492,8 @@ async def refine_session(
                  "message": f"HTTP re-diarization failed: {error}"},
             )
     if (
-        not used_http
-        and REFINE_DIARIZER == "pyannote"
+        not used_second_pass
+        and REFINE_DIARIZER in ("auto", "pyannote")
         and Path(SPEAKER_PYTHON).is_file()
         and Path(PYANNOTE_DIARIZATION_SCRIPT).is_file()
     ):
@@ -1398,8 +1518,15 @@ async def refine_session(
             )
 
     recluster_stats = None
-    if GLOBAL_RECLUSTER and embed_client is not None:
-        source = "http" if used_http else ("pyannote" if used_second_pass else "linker")
+    # MSDD is already a trained global/overlap-aware pass; re-clustering its
+    # output with the generic merge/k-means would be redundant and can degrade
+    # it. Keep the live/HTTP/pyannote paths re-clustered as before.
+    if GLOBAL_RECLUSTER and embed_client is not None and not used_msdd:
+        source = (
+            "msdd"
+            if used_msdd
+            else ("http" if used_http else ("pyannote" if used_second_pass else "linker"))
+        )
         threshold = (
             RECLUSTER_PYANNOTE_THRESHOLD
             if used_second_pass
@@ -1497,7 +1624,11 @@ async def refine_session(
             "asr": refined,
             "diar": diar_for_merge,
             "backend": f"faster-whisper:{OFFLINE_MODEL}",
-            "rediarizer": "http" if used_http else ("pyannote" if used_second_pass else ""),
+            "rediarizer": (
+                "msdd"
+                if used_msdd
+                else ("http" if used_http else ("pyannote" if used_second_pass else ""))
+            ),
             "recluster": recluster_stats,
             "speaker_names": speaker_names,
             "elapsed_s": (done or {}).get("elapsed_s"),
