@@ -76,6 +76,13 @@ if HOTWORDS_FILE:
                           "message": f"hotwords file: {error}"}), flush=True)
 TARGET_RMS = 0.05
 MAX_GAIN = 4.0
+# Browser AGC and this server-side lift can stack. Set FW_NORMALIZE_LEVEL=0
+# to A/B without the server gain while keeping the browser settings.
+NORMALIZE_LEVEL = os.environ.get("FW_NORMALIZE_LEVEL", "1").lower() not in (
+    "0",
+    "false",
+    "no",
+)
 HALLUCINATIONS = (
     "đăng ký kênh",
     "đăng kí kênh",
@@ -231,7 +238,8 @@ def main():
 
     def transcribe(samples, start_sample):
         nonlocal next_id, prev_tail
-        samples = normalize_level(samples)
+        if NORMALIZE_LEVEL:
+            samples = normalize_level(samples)
         if len(samples) < SR:
             samples = np.pad(samples, (0, SR - len(samples)))
         try:
@@ -321,7 +329,8 @@ def main():
         rms = float(np.sqrt(np.mean(np.square(window, dtype=np.float64))))
         if rms < PARTIAL_MIN_RMS:
             return
-        window = normalize_level(window)
+        if NORMALIZE_LEVEL:
+            window = normalize_level(window)
         if len(window) < SR:
             window = np.pad(window, (0, SR - len(window)))
         try:

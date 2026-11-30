@@ -162,6 +162,7 @@ export RECLUSTER_KMEANS_MIN_SECONDS="${RECLUSTER_KMEANS_MIN_SECONDS:-900}"
 # Optional evidence-constrained LLM speaker naming.
 export LLM_NAMING="${LLM_NAMING:-0}"
 export FW_MODEL="${FW_MODEL:-Systran/faster-whisper-large-v3}"
+export FW_NORMALIZE_LEVEL="${FW_NORMALIZE_LEVEL:-1}"
 export FW_PROMPT="${FW_PROMPT:-}"
 export SUMMARY_PROVIDER="${SUMMARY_PROVIDER:-opencode}"
 

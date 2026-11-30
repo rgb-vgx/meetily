@@ -64,6 +64,7 @@ export SPEAKER_LINKER="${SPEAKER_LINKER:-1}"
 # A/B on the demo clips: large-v3 gives better punctuation/entity recall than
 # PhoWhisper-large; keep it switchable with FW_MODEL=... for noisy domains.
 export FW_MODEL="${FW_MODEL:-Systran/faster-whisper-large-v3}"
+export FW_NORMALIZE_LEVEL="${FW_NORMALIZE_LEVEL:-1}"
 # The Diarization check page can also run pyannote speaker-diarization-3.1.
 # That pipeline is gated: put HF_TOKEN=... in running.env (or the environment)
 # after accepting the model terms on Hugging Face.

@@ -836,10 +836,12 @@ function updateDiagnostics() {
   const wsState = ws ? ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'][ws.readyState] : 'none';
   const sentKb = (state.bytesSent / 1024).toFixed(1);
 
+  const onOff = (value) => (value ? 'on' : 'off');
   $('diag').textContent =
     `secure=${window.isSecureContext} ctx=${ctxState} ws=${wsState} sent=${sentKb}KB ` +
     `level=${state.level.toFixed(3)} sr=${settings.sampleRate || '?'} ch=${settings.channelCount || '?'} ` +
     `track=${track ? (track.muted ? 'muted' : 'live') : 'none'} ` +
+    `ns=${onOff(settings.noiseSuppression)} agc=${onOff(settings.autoGainControl)} aec=${onOff(settings.echoCancellation)} ` +
     `wr=${state.workletRate || '?'} ratio=${(state.workletRatio || 0).toFixed(2)} nf=${state.nonFinite || 0}`;
 
   $('meter-fill').style.width = `${Math.min(100, state.level * 300)}%`;
