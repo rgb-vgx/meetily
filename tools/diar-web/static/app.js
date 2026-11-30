@@ -245,19 +245,25 @@ function mergeLiveDiar(segments) {
     `${Math.round(Number(segment.start || 0) * 100)}:` +
     `${Math.round(Number(segment.end || 0) * 100)}:` +
     `${segment.speaker}`;
-  const seen = new Set((state.diar || []).map(key));
+  const current = [...(state.diar || [])];
   for (const segment of segments) {
     if (!segment || segment.speaker == null) continue;
+    if (segment.live_id) {
+      for (let index = current.length - 1; index >= 0; index -= 1) {
+        if (current[index].live_id === segment.live_id) current.splice(index, 1);
+      }
+    }
     const id = key(segment);
-    if (seen.has(id)) continue;
-    state.diar.push({
+    if (current.some((entry) => key(entry) === id)) continue;
+    current.push({
       start: Number(segment.start) || 0,
       end: Number(segment.end) || 0,
       speaker: segment.speaker,
+      speaker_name: segment.speaker_name || undefined,
+      live_id: segment.live_id,
     });
-    seen.add(id);
   }
-  state.diar.sort((a, b) => a.start - b.start || a.end - b.end);
+  state.diar = current.sort((a, b) => a.start - b.start || a.end - b.end);
   renderTimeline();
 }
 
@@ -280,7 +286,7 @@ function handleMessage(message) {
     } else if (message.stage === 'summarizing') {
       setStatus('Đang tạo biên bản…');
     } else if (message.stage === 'refining') {
-      setStatus('Đang refine offline…');
+      setStatus(message.message || 'Đang refine offline…');
     } else if (message.stage === 'warning') {
       if (message.component === 'whisper') {
         state.whisperSkipped = true;

@@ -6,11 +6,13 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 WEB = Path(__file__).resolve().parent
 sys.path.insert(0, str(WEB))
 
-from server import _merge_live_turns, _speaker_turns_from_words  # noqa: E402
+import server  # noqa: E402
+from server import _merge_live_turns, _should_use_msdd, _speaker_turns_from_words  # noqa: E402
 
 
 class SpeakerTurnTests(unittest.TestCase):
@@ -61,6 +63,54 @@ class MergeLiveTurnsTests(unittest.TestCase):
         state = {"diar": []}
         self.assertEqual(_merge_live_turns(state, []), [])
         self.assertEqual(state["diar"], [])
+
+    def test_same_live_id_replaces_stale_turn(self):
+        state = {
+            "diar": [
+                {"start": 1.0, "end": 3.0, "speaker": 1, "live_id": "http-0"},
+            ]
+        }
+        added = _merge_live_turns(
+            state,
+            [{"start": 1.0, "end": 3.0, "speaker": 2, "live_id": "http-0"}],
+        )
+        self.assertEqual(len(added), 1)
+        self.assertEqual(len(state["diar"]), 1)
+        self.assertEqual(state["diar"][0]["speaker"], 2)
+
+
+class MsddPolicyTests(unittest.TestCase):
+    def _policy(self, mode="auto", always=False, min_speakers=8, min_seconds=600):
+        return (
+            patch.object(server, "REFINE_DIARIZER", mode),
+            patch.object(server, "MSDD_AUTO_ALWAYS", always),
+            patch.object(server, "MSDD_AUTO_MIN_SPEAKERS", min_speakers),
+            patch.object(server, "MSDD_AUTO_MIN_SECONDS", min_seconds),
+        )
+
+    def test_auto_uses_msdd_for_more_than_eight_speakers(self):
+        p1, p2, p3, p4 = self._policy()
+        with p1, p2, p3, p4:
+            self.assertTrue(_should_use_msdd(10, 60.0))
+            self.assertFalse(_should_use_msdd(5, 60.0))
+
+    def test_auto_uses_msdd_for_long_sessions(self):
+        p1, p2, p3, p4 = self._policy()
+        with p1, p2, p3, p4:
+            self.assertTrue(_should_use_msdd(None, 900.0))
+            self.assertTrue(_should_use_msdd(5, 900.0))
+            self.assertFalse(_should_use_msdd(None, 300.0))
+
+    def test_always_and_explicit_modes(self):
+        p1, p2, p3, p4 = self._policy(always=True)
+        with p1, p2, p3, p4:
+            self.assertTrue(_should_use_msdd(3, 30.0))
+        p1, p2, p3, p4 = self._policy(mode="msdd")
+        with p1, p2, p3, p4:
+            self.assertTrue(_should_use_msdd(3, 30.0))
+        p1, p2, p3, p4 = self._policy(mode="http")
+        with p1, p2, p3, p4:
+            self.assertFalse(_should_use_msdd(10, 900.0))
 
 
 if __name__ == "__main__":

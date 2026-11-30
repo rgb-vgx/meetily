@@ -33,7 +33,12 @@ from websockets.exceptions import ConnectionClosed
 from audio_ring import AudioRing
 from embedding_client import EmbeddingClient
 from enrollment import EnrollmentStore
-from global_recluster import ReclusterConfig, recluster_segments
+from global_recluster import (
+    ReclusterConfig,
+    load_wav_16k,
+    recluster_segments,
+    unit,
+)
 from glossary import Glossary
 import llm_enrich
 from speaker_linker import SpeakerLinker
@@ -191,6 +196,16 @@ MSDD_VAD_MODEL = os.environ.get(
 MSDD_DEVICE = os.environ.get("MSDD_DEVICE", "cuda")
 MSDD_MAX_SPEAKERS = int(os.environ.get("MSDD_MAX_SPEAKERS", "20"))
 MSDD_TIMEOUT = int(os.environ.get("MSDD_TIMEOUT", "7200"))
+# auto policy: MSDD is accurate but slow. Use it when the speaker count is
+# known to exceed the base cap, or for meetings long enough to amortize the
+# cost. MSDD_AUTO_ALWAYS=1 forces it for every session.
+MSDD_AUTO_ALWAYS = os.environ.get("MSDD_AUTO_ALWAYS", "0").lower() not in (
+    "0",
+    "false",
+    "no",
+)
+MSDD_AUTO_MIN_SPEAKERS = int(os.environ.get("MSDD_AUTO_MIN_SPEAKERS", "8"))
+MSDD_AUTO_MIN_SECONDS = float(os.environ.get("MSDD_AUTO_MIN_SECONDS", "600"))
 # Live shadow correction: a warm pyannote worker re-checks the last window and
 # relabels older utterances when it disagrees with the streaming diarization.
 PYANNOTE_LIVE = os.environ.get("PYANNOTE_LIVE", "0").lower() not in ("0", "false", "no")
@@ -893,32 +908,7 @@ async def read_helper(proc, component, state, on_change, ws, ready, linker=None,
                                 f"[linker] identities={identities} segments={len(segments)}",
                                 flush=True,
                             )
-                        name_cache = state.setdefault("_name_cache", {})
-                        name_log = state.setdefault("_name_log", {})
-                        for segment in segments:
-                            identity = segment.get("speaker")
-                            if identity is None:
-                                continue
-                            cached = name_cache.get(identity)
-                            # Retry while unnamed: the identity centroid is noisy
-                            # at the first snapshots and improves later.
-                            if cached is None or cached[0] is None:
-                                centroid = linker.bank.get(identity)
-                                if centroid is not None:
-                                    matched = ENROLLMENTS.match(
-                                        centroid, ENROLL_THRESHOLD, ENROLL_MARGIN
-                                    )
-                                    if matched[0] is not None or cached is None:
-                                        cached = matched
-                                    name_cache[identity] = cached
-                                    if cached[0] is not None and name_log.get(identity) != cached[0]:
-                                        name_log[identity] = cached[0]
-                                        print(
-                                            f"[enroll] identity={identity} "
-                                            f"name={cached[0]} score={cached[1]:.3f}",
-                                            flush=True,
-                                        )
-                            segment["speaker_name"] = cached[0] if cached else None
+                        _apply_enrollment_names(linker, state, segments)
                     previous = len(state["diar"])
                     state["diar"] = segments
                     if len(segments) != previous:
@@ -1012,6 +1002,19 @@ async def terminate_helper(proc):
             await asyncio.wait_for(proc.wait(), timeout=3)
         except asyncio.TimeoutError:
             proc.kill()
+
+
+def _should_use_msdd(expected_speakers, duration_s: float) -> bool:
+    """Decide whether auto mode should run the slow MSDD final pass."""
+    if REFINE_DIARIZER == "msdd":
+        return True
+    if REFINE_DIARIZER != "auto":
+        return False
+    if MSDD_AUTO_ALWAYS:
+        return True
+    if expected_speakers and int(expected_speakers) > MSDD_AUTO_MIN_SPEAKERS:
+        return True
+    return duration_s >= MSDD_AUTO_MIN_SECONDS
 
 
 def _msdd_diarize_wav(
@@ -1425,6 +1428,13 @@ async def refine_session(
     used_http = False
     used_msdd = False
     msdd_available = Path(MSDD_PYTHON).is_file() and Path(MSDD_SCRIPT).is_file()
+    use_msdd = msdd_available and _should_use_msdd(expected_speakers, duration_s)
+    if REFINE_DIARIZER == "auto" and msdd_available and not use_msdd:
+        print(
+            f"[refine] auto: skipping MSDD "
+            f"(speakers={expected_speakers}, duration={duration_s:.0f}s)",
+            flush=True,
+        )
     if REFINE_DIARIZER == "msdd" and not msdd_available:
         await send(
             ws,
@@ -1435,27 +1445,48 @@ async def refine_session(
                 "message": f"MSDD unavailable ({MSDD_PYTHON}); keeping live diarization",
             },
         )
-    if REFINE_DIARIZER in ("auto", "msdd") and msdd_available:
+    if use_msdd:
         msdd_timeout = max(MSDD_TIMEOUT, int(duration_s * 4 + 300))
         await send(
             ws,
             {"type": "status", "stage": "refining", "component": "rediarize",
              "message": "re-diarizing with NeMo MSDD/TS-VAD"},
         )
-        try:
-            second_pass = await asyncio.to_thread(
+        msdd_task = asyncio.create_task(
+            asyncio.to_thread(
                 _msdd_diarize_wav,
                 str(audio_path),
                 expected_speakers,
                 MSDD_MAX_SPEAKERS,
                 float(msdd_timeout),
             )
+        )
+        started = time.monotonic()
+        try:
+            while not msdd_task.done():
+                await asyncio.wait({msdd_task}, timeout=10)
+                if msdd_task.done():
+                    break
+                elapsed = int(time.monotonic() - started)
+                target = max(1.0, duration_s * 1.8)
+                percent = min(95, int(elapsed / target * 100)) if duration_s else 0
+                await send(
+                    ws,
+                    {
+                        "type": "status",
+                        "stage": "refining",
+                        "component": "rediarize",
+                        "message": f"MSDD đang chạy… {elapsed}s (~{percent}%)",
+                    },
+                )
+            second_pass = await msdd_task
             if second_pass:
                 diar_for_merge = second_pass
                 state["diar"] = second_pass
                 used_second_pass = True
                 used_msdd = True
         except Exception as error:  # noqa: BLE001 - auto falls back below
+            msdd_task.cancel()
             await send(
                 ws,
                 {"type": "status", "stage": "warning", "component": "rediarize",
@@ -1586,6 +1617,14 @@ async def refine_session(
                     "message": f"global re-clustering failed: {error}",
                 },
             )
+
+    if diar_for_merge and embed_client is not None:
+        try:
+            await _rematch_enrollment_names(
+                diar_for_merge, str(audio_path), embed_client
+            )
+        except Exception as error:  # noqa: BLE001 - names are optional
+            print(f"[enroll] final rematch failed: {error}", flush=True)
 
     refined = merge_speakers({"diar": diar_for_merge, "asr": entries})["asr"]
     speaker_names = {}
@@ -1994,8 +2033,106 @@ def _speaker_turns_from_words(
     return turns
 
 
+def _apply_enrollment_names(linker, state: dict, segments: list[dict]) -> None:
+    """Attach enrollment names to linked identities, retrying noisy centroids."""
+    if linker is None:
+        return
+    name_cache = state.setdefault("_name_cache", {})
+    name_log = state.setdefault("_name_log", {})
+    for segment in segments:
+        identity = segment.get("speaker")
+        if identity is None:
+            continue
+        cached = name_cache.get(identity)
+        # Retry while unnamed: the identity centroid is noisy at the first
+        # snapshots and improves later.
+        if cached is None or cached[0] is None:
+            centroid = linker.bank.get(identity)
+            if centroid is not None:
+                matched = ENROLLMENTS.match(
+                    centroid, ENROLL_THRESHOLD, ENROLL_MARGIN
+                )
+                if matched[0] is not None or cached is None:
+                    cached = matched
+                name_cache[identity] = cached
+                if cached[0] is not None and name_log.get(identity) != cached[0]:
+                    name_log[identity] = cached[0]
+                    print(
+                        f"[enroll] identity={identity} "
+                        f"name={cached[0]} score={cached[1]:.3f}",
+                        flush=True,
+                    )
+        segment["speaker_name"] = cached[0] if cached else None
+
+
+async def _rematch_enrollment_names(
+    diar: list[dict],
+    audio_path: str,
+    embed_client,
+) -> int:
+    """Restore enrollment names on final diarization identities.
+
+    MSDD/HTTP/pyannote produce new identity ids without speaker_name, so the
+    live names are lost. Embed a few of the longest turns per final identity,
+    match the centroid against the enrollment store, and attach the name before
+    word merge.
+    """
+    if embed_client is None or not diar or not ENROLLMENTS.speakers:
+        return 0
+    try:
+        audio = load_wav_16k(audio_path)
+    except Exception as error:  # noqa: BLE001 - naming is optional
+        print(f"[enroll] cannot load final audio: {error}", flush=True)
+        return 0
+    by_speaker: dict[object, list[dict]] = {}
+    for segment in diar:
+        speaker = segment.get("speaker")
+        if speaker is None:
+            continue
+        segment.pop("speaker_name", None)
+        by_speaker.setdefault(speaker, []).append(segment)
+    matched_count = 0
+    for speaker, segments in by_speaker.items():
+        segments.sort(
+            key=lambda item: float(item.get("end", 0.0))
+            - float(item.get("start", 0.0)),
+            reverse=True,
+        )
+        vectors = []
+        for segment in segments[:3]:
+            start = max(0.0, float(segment.get("start", 0.0)))
+            end = min(len(audio) / 16000.0, float(segment.get("end", 0.0)))
+            if end - start < 0.3:
+                continue
+            end = min(end, start + 10.0)
+            samples = audio[int(start * 16000) : int(end * 16000)]
+            if samples.size < int(0.2 * 16000):
+                continue
+            vector = unit(await embed_client.embed(samples))
+            if vector is not None:
+                vectors.append(vector)
+        if not vectors:
+            continue
+        centroid = unit(np.mean(np.stack(vectors), axis=0))
+        if centroid is None:
+            continue
+        name, score = ENROLLMENTS.match(
+            centroid, ENROLL_THRESHOLD, ENROLL_MARGIN
+        )
+        if name is None:
+            continue
+        matched_count += 1
+        for segment in segments:
+            segment["speaker_name"] = name
+        print(
+            f"[enroll] final identity={speaker} name={name} score={score:.3f}",
+            flush=True,
+        )
+    return matched_count
+
+
 def _merge_live_turns(state: dict, turns: list[dict]) -> list[dict]:
-    """Append unique HTTP speaker turns to the session diarization state."""
+    """Append/replace HTTP speaker turns in the session diarization state."""
     if not turns:
         return []
     diar = state.setdefault("diar", [])
@@ -2009,6 +2146,29 @@ def _merge_live_turns(state: dict, turns: list[dict]) -> list[dict]:
     }
     added = []
     for turn in turns:
+        live_id = turn.get("live_id")
+        if live_id:
+            # A revised completion for the same ASR utterance replaces its
+            # previous provisional turns.
+            stale = [
+                segment
+                for segment in diar
+                if segment.get("live_id") == live_id
+            ]
+            if stale:
+                diar[:] = [
+                    segment
+                    for segment in diar
+                    if segment.get("live_id") != live_id
+                ]
+                for segment in stale:
+                    seen.discard(
+                        (
+                            round(float(segment.get("start", 0.0)), 2),
+                            round(float(segment.get("end", 0.0)), 2),
+                            segment.get("speaker"),
+                        )
+                    )
         key = (
             round(float(turn["start"]), 2),
             round(float(turn["end"]), 2),
@@ -2097,6 +2257,8 @@ async def relay_streaming_asr(
     session_state=None,
     dirty=None,
     speaker_tags=False,
+    linker=None,
+    audio=None,
 ):
     """Mirror session audio to a nemo-speech realtime endpoint for draft text."""
     try:
@@ -2178,7 +2340,30 @@ async def relay_streaming_asr(
                       f"chars={len(text)}", flush=True)
                 state["completed"] += 1
                 if speaker_tags and session_state is not None:
-                    turns = _speaker_turns_from_words(event.get("words") or [])
+                    raw_turns = _speaker_turns_from_words(event.get("words") or [])
+                    turns = raw_turns
+                    if linker is not None and audio is not None and turns:
+                        try:
+                            linked = await linker.label(turns, audio, final=False)
+                            # If the linker cannot embed a turn, keep the raw
+                            # local tag rather than dropping the speaker.
+                            for index, turn in enumerate(linked):
+                                if (
+                                    turn.get("speaker") is None
+                                    and index < len(raw_turns)
+                                ):
+                                    turn["speaker"] = raw_turns[index].get("speaker")
+                            turns = linked
+                        except Exception as error:  # noqa: BLE001 - keep raw tags
+                            print(f"[linker] HTTP relabel failed: {error}", flush=True)
+                    _apply_enrollment_names(linker, session_state, turns)
+                    for turn in turns:
+                        # Revision key is per turn interval, not per completion:
+                        # several turns can belong to one ASR completion.
+                        turn["live_id"] = (
+                            f"http-{round(float(turn['start']), 2)}-"
+                            f"{round(float(turn['end']), 2)}"
+                        )
                     added = _merge_live_turns(session_state, turns)
                     if added and dirty is not None:
                         dirty.set()
@@ -2307,18 +2492,6 @@ async def handler(ws, path=None):
         )
         if ASR_STREAM_URL:
             stream_queue = asyncio.Queue(maxsize=200)
-            stream_task = asyncio.create_task(
-                relay_streaming_asr(
-                    ws,
-                    stream_queue,
-                    language,
-                    session_prompt,
-                    session_state=state,
-                    dirty=dirty,
-                    speaker_tags=use_http_live,
-                )
-            )
-            tasks.append(stream_task)
 
         if RECORD_AUDIO:
             try:
@@ -2433,6 +2606,24 @@ async def handler(ws, path=None):
                     },
                 )
                 print("[session] speaker linker unavailable", flush=True)
+
+        # Start the HTTP ASR relay after the linker exists so live speaker
+        # tags can reuse the same linker + enrollment path as helper mode.
+        if stream_queue is not None:
+            stream_task = asyncio.create_task(
+                relay_streaming_asr(
+                    ws,
+                    stream_queue,
+                    language,
+                    session_prompt,
+                    session_state=state,
+                    dirty=dirty,
+                    speaker_tags=use_http_live,
+                    linker=linker,
+                    audio=audio,
+                )
+            )
+            tasks.append(stream_task)
 
         if diar is not None:
             reader = asyncio.create_task(

@@ -87,6 +87,10 @@ export MSDD_VAD_MODEL="${MSDD_VAD_MODEL:-vad_multilingual_marblenet}"
 export MSDD_DEVICE="${MSDD_DEVICE:-cuda}"
 export MSDD_MAX_SPEAKERS="${MSDD_MAX_SPEAKERS:-20}"
 export MSDD_TIMEOUT="${MSDD_TIMEOUT:-7200}"
+# auto policy: MSDD for >8 expected speakers or sessions >= 10 minutes.
+export MSDD_AUTO_ALWAYS="${MSDD_AUTO_ALWAYS:-0}"
+export MSDD_AUTO_MIN_SPEAKERS="${MSDD_AUTO_MIN_SPEAKERS:-8}"
+export MSDD_AUTO_MIN_SECONDS="${MSDD_AUTO_MIN_SECONDS:-600}"
 # Optional live shadow correction: a warm pyannote worker relabels older
 # utterances when it disagrees with the streaming diarization. Off by default
 # until it has been validated on real recordings.
