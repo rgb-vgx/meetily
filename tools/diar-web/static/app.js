@@ -318,6 +318,12 @@ function handleMessage(message) {
     $('refined-meta').textContent = [
       message.backend,
       message.rediarizer ? `diar: ${message.rediarizer}` : '',
+      message.recluster && message.recluster.applied
+        ? `${message.recluster.mode === 'kmeans' ? `k-means k=${message.recluster.k}` : 'gộp'} ${message.recluster.identities_before}→${message.recluster.identities_after} speaker`
+        : '',
+      message.speaker_names && Object.keys(message.speaker_names).length
+        ? `tên: ${Object.keys(message.speaker_names).length}`
+        : '',
       message.elapsed_s ? `${message.elapsed_s}s` : '',
     ].filter(Boolean).join(' · ');
     renderRefined();

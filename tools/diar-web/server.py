@@ -33,7 +33,9 @@ from websockets.exceptions import ConnectionClosed
 from audio_ring import AudioRing
 from embedding_client import EmbeddingClient
 from enrollment import EnrollmentStore
+from global_recluster import ReclusterConfig, recluster_segments
 from glossary import Glossary
+import llm_enrich
 from speaker_linker import SpeakerLinker
 from wav_recorder import WavRecorder
 
@@ -64,6 +66,55 @@ GPU = os.environ.get("DIAR_GPU", "0")
 DIAR_LD_LIBRARY_PATH = os.environ.get("DIAR_LD_LIBRARY_PATH", "")
 
 SPEAKER_LINKER = os.environ.get("SPEAKER_LINKER", "1").lower() not in ("0", "false", "no")
+
+# Offline identity resolution: merge identities the live linker split across a
+# long meeting. It never changes speech activity; it only relabels speakers.
+GLOBAL_RECLUSTER = os.environ.get("GLOBAL_RECLUSTER", "1").lower() not in (
+    "0",
+    "false",
+    "no",
+)
+# Linker identities are merged at this cosine similarity. Pyannote already
+# performs global clustering, so only near-duplicate clusters are merged.
+RECLUSTER_MERGE_THRESHOLD = float(
+    os.environ.get("RECLUSTER_MERGE_THRESHOLD", "0.68")
+)
+RECLUSTER_PYANNOTE_THRESHOLD = float(
+    os.environ.get("RECLUSTER_PYANNOTE_THRESHOLD", "0.78")
+)
+RECLUSTER_SHORT_IDENTITY_BONUS = float(
+    os.environ.get("RECLUSTER_SHORT_IDENTITY_BONUS", "0.06")
+)
+RECLUSTER_MIN_IDENTITY_SPEECH = float(
+    os.environ.get("RECLUSTER_MIN_IDENTITY_SPEECH_SECONDS", "2.0")
+)
+RECLUSTER_MIN_SEGMENT = float(
+    os.environ.get("RECLUSTER_MIN_SEGMENT_SECONDS", "0.35")
+)
+RECLUSTER_CANNOT_LINK_OVERLAP = float(
+    os.environ.get("RECLUSTER_CANNOT_LINK_OVERLAP_SECONDS", "0.5")
+)
+RECLUSTER_ASSIGN_UNKNOWN = os.environ.get(
+    "RECLUSTER_ASSIGN_UNKNOWN", "0"
+).lower() not in ("0", "false", "no")
+RECLUSTER_ASSIGN_THRESHOLD = float(
+    os.environ.get("RECLUSTER_ASSIGN_THRESHOLD", "0.72")
+)
+RECLUSTER_MIN_SEGMENTS = int(os.environ.get("RECLUSTER_MIN_SEGMENTS", "8"))
+# auto: merge for short sessions, global k-means for sessions >= 15 minutes.
+# Short-meeting k-means slightly reduced DER in the benchmark, so it is gated.
+RECLUSTER_MODE = os.environ.get("RECLUSTER_MODE", "auto").strip().lower()
+if RECLUSTER_MODE not in ("auto", "merge", "kmeans"):
+    RECLUSTER_MODE = "auto"
+RECLUSTER_KMEANS_EXTRA = int(os.environ.get("RECLUSTER_KMEANS_EXTRA", "2"))
+RECLUSTER_KMEANS_MIN_SECONDS = float(
+    os.environ.get("RECLUSTER_KMEANS_MIN_SECONDS", "900")
+)
+
+# Optional LLM stage: propose speaker names/roles from the meeting context and
+# explicit transcript evidence. Off by default; it never edits transcript text.
+LLM_NAMING = os.environ.get("LLM_NAMING", "0").lower() not in ("0", "false", "no")
+LLM_NAMING_MAX_SPEAKERS = int(os.environ.get("LLM_NAMING_MAX_SPEAKERS", "12"))
 
 
 def _default_speaker_python() -> str:
@@ -434,15 +485,19 @@ def _transcript_text(entries) -> str:
     return text
 
 
-def _call_llm(transcript: str) -> str:
-    messages = [
-        {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
-        {"role": "user", "content": transcript},
-    ]
-
+def _chat(
+    messages: list[dict[str, str]],
+    temperature: float = 0.2,
+    max_tokens: int | None = None,
+) -> str:
     if SUMMARY_PROVIDER == "ollama":
         url = OLLAMA_URL.rstrip("/") + "/api/chat"
-        body = {"model": OLLAMA_MODEL, "stream": False, "messages": messages}
+        body = {
+            "model": OLLAMA_MODEL,
+            "stream": False,
+            "messages": messages,
+            "options": {"temperature": temperature},
+        }
         headers = {"Content-Type": "application/json"}
     else:
         if not OPENCODE_API_KEY:
@@ -450,8 +505,8 @@ def _call_llm(transcript: str) -> str:
         url = OPENCODE_BASE_URL.rstrip("/") + "/chat/completions"
         body = {
             "model": OPENCODE_MODEL,
-            "temperature": 0.2,
-            "max_tokens": SUMMARY_MAX_TOKENS,
+            "temperature": temperature,
+            "max_tokens": max_tokens or SUMMARY_MAX_TOKENS,
             # deepseek-v4.1-flash is a reasoning model; without this it spends the
             # whole budget on reasoning_content and returns empty content.
             "reasoning_effort": OPENCODE_REASONING_EFFORT,
@@ -487,11 +542,64 @@ def _call_llm(transcript: str) -> str:
     return str(choices[0].get("message", {}).get("content", "")).strip()
 
 
+def _call_llm(transcript: str) -> str:
+    return _chat(
+        [
+            {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
+            {"role": "user", "content": transcript},
+        ]
+    )
+
+
 async def summarize_transcript(entries) -> str:
     if not entries:
         raise RuntimeError("Chưa có transcript để tóm tắt")
     transcript = _transcript_text(entries)
     return await asyncio.to_thread(_call_llm, transcript)
+
+
+async def name_speakers(entries: list[dict], context: str) -> dict[str, str]:
+    """Ask the LLM for evidence-backed speaker names and validate them.
+
+    Only ``speaker_name`` is written; the transcript text and speaker ids are
+    untouched, so a bad LLM answer cannot corrupt the meeting note.
+    """
+    if not LLM_NAMING or not entries:
+        return {}
+    profiles = llm_enrich.speaker_profiles(
+        entries, max_speakers=LLM_NAMING_MAX_SPEAKERS
+    )
+    if len(profiles) < 2:
+        return {}
+    messages = llm_enrich.build_naming_messages(profiles, context or "")
+    try:
+        raw = await asyncio.to_thread(_chat, messages, 0.0, 800)
+    except Exception as error:  # noqa: BLE001 - naming is optional
+        print(f"[llm] speaker naming unavailable: {error}", flush=True)
+        return {}
+    proposed = llm_enrich.parse_naming_response(raw)
+    valid = llm_enrich.validate_names(proposed, profiles, context or "")
+    # Enrollment names are authoritative; the LLM must not overwrite a name the
+    # user already confirmed.
+    named_speakers = {
+        str(entry.get("speaker"))
+        for entry in entries
+        if entry.get("speaker_name")
+    }
+    applied = {
+        speaker_id: name
+        for speaker_id, name in valid.items()
+        if speaker_id not in named_speakers
+    }
+    if not applied:
+        print("[llm] no evidence-backed speaker names", flush=True)
+        return {}
+    for entry in entries:
+        name = applied.get(str(entry.get("speaker")))
+        if name:
+            entry["speaker_name"] = name
+    print(f"[llm] speaker names applied={len(applied)}", flush=True)
+    return applied
 
 
 def _gap_seconds(segment: dict, start: float, end: float) -> float:
@@ -1078,7 +1186,16 @@ async def pyannote_live_loop(state, audio, dirty, stopped):
         await worker.close()
 
 
-async def refine_session(ws, state, audio_path, language, prompt="", expected_speakers=None):
+async def refine_session(
+    ws,
+    state,
+    audio_path,
+    language,
+    prompt="",
+    expected_speakers=None,
+    session_context="",
+    embed_client=None,
+):
     """Run a slower offline ASR pass on the recorded audio."""
     if not OFFLINE_REFINE or audio_path is None or not Path(audio_path).is_file():
         return
@@ -1093,6 +1210,21 @@ async def refine_session(ws, state, audio_path, language, prompt="", expected_sp
             },
         )
         return
+
+    # A fixed 600 s timeout is too short for long meetings: large-v3 needed
+    # ~300 s for 20 minutes of audio. Scale with the recording duration so the
+    # offline pass (and the re-clustering after it) can finish.
+    offline_timeout = OFFLINE_TIMEOUT
+    try:
+        with wave.open(str(audio_path), "rb") as handle:
+            duration_s = handle.getnframes() / float(handle.getframerate() or 16000)
+        offline_timeout = max(OFFLINE_TIMEOUT, int(duration_s * 1.5 + 120))
+    except Exception:  # noqa: BLE001 - fall back to the configured timeout
+        duration_s = 0.0
+    print(
+        f"[offline] audio={duration_s:.0f}s timeout={offline_timeout}s",
+        flush=True,
+    )
 
     await send(
         ws,
@@ -1161,9 +1293,9 @@ async def refine_session(ws, state, audio_path, language, prompt="", expected_sp
 
     stderr_task = asyncio.create_task(drain_stderr(proc, "offline"))
     try:
-        await asyncio.wait_for(consume(), timeout=OFFLINE_TIMEOUT)
+        await asyncio.wait_for(consume(), timeout=offline_timeout)
     except asyncio.TimeoutError:
-        error = f"offline refine timeout ({OFFLINE_TIMEOUT}s)"
+        error = f"offline refine timeout ({offline_timeout}s)"
         proc.terminate()
         try:
             await asyncio.wait_for(proc.wait(), timeout=5)
@@ -1211,7 +1343,98 @@ async def refine_session(ws, state, audio_path, language, prompt="", expected_sp
                  "message": f"pyannote re-diarization failed: {error}"},
             )
 
+    recluster_stats = None
+    if GLOBAL_RECLUSTER and embed_client is not None:
+        source = "pyannote" if used_second_pass else "linker"
+        threshold = (
+            RECLUSTER_PYANNOTE_THRESHOLD
+            if used_second_pass
+            else RECLUSTER_MERGE_THRESHOLD
+        )
+        config = ReclusterConfig(
+            mode=RECLUSTER_MODE,
+            merge_threshold=threshold,
+            short_identity_bonus=RECLUSTER_SHORT_IDENTITY_BONUS,
+            min_identity_speech_s=RECLUSTER_MIN_IDENTITY_SPEECH,
+            min_segment_s=RECLUSTER_MIN_SEGMENT,
+            cannot_link_overlap_s=RECLUSTER_CANNOT_LINK_OVERLAP,
+            assign_unknown=RECLUSTER_ASSIGN_UNKNOWN,
+            assign_threshold=RECLUSTER_ASSIGN_THRESHOLD,
+            min_segments=RECLUSTER_MIN_SEGMENTS,
+            expected_speakers=expected_speakers,
+            kmeans_extra=RECLUSTER_KMEANS_EXTRA,
+            kmeans_min_seconds=RECLUSTER_KMEANS_MIN_SECONDS,
+        )
+        await send(
+            ws,
+            {
+                "type": "status",
+                "stage": "refining",
+                "component": "recluster",
+                "message": f"global re-clustering ({source})",
+            },
+        )
+        try:
+            diar_for_merge, stats = await recluster_segments(
+                str(audio_path), diar_for_merge, embed_client.embed, config
+            )
+            state["diar"] = diar_for_merge
+            recluster_stats = stats.as_dict()
+            print(
+                "[recluster] source={} mode={} k={} segments={}/{} identities={}->{} merges={} reason={}".format(
+                    source,
+                    stats.mode,
+                    stats.k,
+                    stats.segments_used,
+                    stats.segments_total,
+                    stats.identities_before,
+                    stats.identities_after,
+                    len(stats.merges),
+                    stats.reason,
+                ),
+                flush=True,
+            )
+        except Exception as error:  # noqa: BLE001 - keep the unmerged diarization
+            print(f"[recluster] failed: {error}", flush=True)
+            await send(
+                ws,
+                {
+                    "type": "status",
+                    "stage": "warning",
+                    "component": "recluster",
+                    "message": f"global re-clustering failed: {error}",
+                },
+            )
+
     refined = merge_speakers({"diar": diar_for_merge, "asr": entries})["asr"]
+    speaker_names = {}
+    if LLM_NAMING:
+        await send(
+            ws,
+            {
+                "type": "status",
+                "stage": "refining",
+                "component": "llm_names",
+                "message": "proposing speaker names from meeting context",
+            },
+        )
+        try:
+            speaker_names = await name_speakers(refined, session_context)
+            for segment in diar_for_merge:
+                name = speaker_names.get(str(segment.get("speaker")))
+                if name:
+                    segment["speaker_name"] = name
+        except Exception as error:  # noqa: BLE001 - names are optional
+            print(f"[llm] speaker naming failed: {error}", flush=True)
+            await send(
+                ws,
+                {
+                    "type": "status",
+                    "stage": "warning",
+                    "component": "llm_names",
+                    "message": f"speaker naming failed: {error}",
+                },
+            )
     state["refined"] = refined
     await send(
         ws,
@@ -1221,6 +1444,8 @@ async def refine_session(ws, state, audio_path, language, prompt="", expected_sp
             "diar": diar_for_merge,
             "backend": f"faster-whisper:{OFFLINE_MODEL}",
             "rediarizer": "pyannote" if used_second_pass else "",
+            "recluster": recluster_stats,
+            "speaker_names": speaker_names,
             "elapsed_s": (done or {}).get("elapsed_s"),
         },
     )
@@ -1690,6 +1915,11 @@ async def handler(ws, path=None):
     recorder = None
     recording_path = None
     language = "vi"
+    # Initialised before the try block so the shutdown path can always call
+    # refine_session, even if the client disconnects before sending config.
+    session_context = ""
+    session_prompt = ""
+    expected_speakers = None
     stop_requested = False
     stream_queue = None
     stream_task = None
@@ -1979,7 +2209,16 @@ async def handler(ws, path=None):
             and recorder.samples >= 16000
         ):
             try:
-                await refine_session(ws, state, recording_path, language, session_prompt, expected_speakers)
+                await refine_session(
+                    ws,
+                    state,
+                    recording_path,
+                    language,
+                    session_prompt,
+                    expected_speakers,
+                    session_context=session_context,
+                    embed_client=embed_client,
+                )
             except Exception as error:  # noqa: BLE001 - refinement is optional
                 print(f"[offline] refinement failed: {error}", flush=True)
                 await send(

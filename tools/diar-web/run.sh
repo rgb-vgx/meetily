@@ -82,6 +82,19 @@ export REFINE_DIARIZER="${REFINE_DIARIZER:-pyannote}"
 # utterances when it disagrees with the streaming diarization. Off by default
 # until it has been validated on real recordings.
 export PYANNOTE_LIVE="${PYANNOTE_LIVE:-0}"
+# After stop, revisit the whole session and merge identities the live linker
+# split (long-meeting drift). Speech activity is never changed; only speaker
+# labels are merged, and concurrent voices are never merged.
+export GLOBAL_RECLUSTER="${GLOBAL_RECLUSTER:-1}"
+export RECLUSTER_MODE="${RECLUSTER_MODE:-auto}"
+export RECLUSTER_MERGE_THRESHOLD="${RECLUSTER_MERGE_THRESHOLD:-0.68}"
+export RECLUSTER_PYANNOTE_THRESHOLD="${RECLUSTER_PYANNOTE_THRESHOLD:-0.78}"
+export RECLUSTER_KMEANS_EXTRA="${RECLUSTER_KMEANS_EXTRA:-2}"
+export RECLUSTER_KMEANS_MIN_SECONDS="${RECLUSTER_KMEANS_MIN_SECONDS:-900}"
+export RECLUSTER_ASSIGN_UNKNOWN="${RECLUSTER_ASSIGN_UNKNOWN:-0}"
+# Optional: let the configured LLM propose speaker names from the meeting
+# context and explicit transcript evidence. It never edits transcript text.
+export LLM_NAMING="${LLM_NAMING:-0}"
 # Applied only to the NeMo helper (it bundles an older libstdc++ that must not
 # leak into whisper-helper).
 export DIAR_LD_LIBRARY_PATH="$NEMO_PREFIX/lib"
