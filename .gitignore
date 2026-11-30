@@ -24,3 +24,19 @@ tools/nemo-diar-helper/nemo-diar-helper
 *.wav
 *.mp4
 docs/~$*
+
+# Local/private test data and notes
+/test/
+GPTAdvice.md
+Họp Online Mùa Dịch.txt
+
+# Benchmark runtime logs
+benchmark/results/**/*.log
+
+# Research docs and dataset tooling kept local
+docs/nemo-speaker-diarization-vi/
+benchmark/scripts/meeting_dataset/
+
+# Superseded small-ASR results (large-v3 versions are committed)
+benchmark/results/pipeline/long20_recluster.json
+benchmark/results/pipeline/stress10_recluster.json
