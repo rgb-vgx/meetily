@@ -59,4 +59,9 @@ Không nên đổi model ngay; nên sửa correctness của live/final identity 
   brute force trong unit test), tcpWER xấp xỉ theo cửa sổ 30/60 s, SCA/MAE.
   Stress10 (ASR small, cùng word): cpWER MSDD 48,2 % < live+linker 53,8 % <
   full-file Nemotron 61,3 %; nemo_full chỉ 8 identity nên mất 2 người.
-- Còn lại: P1.4 TFAF-lite, P1.17 VietASR.
+- P1.4: mode `RECLUSTER_MODE=partition` (TFAF-lite): quét k, chọn silhouette
+  cosine cao nhất, rồi merge cụm đồng xuất hiện giữa các partition. Kết quả
+  âm tính trên long20: silhouette tăng đơn điệu theo k nên sweep chọn k=11,
+  DER 20,5 / purity 90,1 / 10 identity, kém `kmeans` (DER 15,8, 11 identity,
+  purity 90,1). Giữ opt-in, `auto` vẫn dùng kmeans.
+- Còn lại: P1.17 VietASR.

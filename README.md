@@ -105,6 +105,21 @@ sets: DER 31.2 / 27.5, purity 86.9 / 87.6, 8 identities on both. Live
 Nemotron + linker reaches DER 14.8 on stress10 and MSDD 8.0, so the full-file
 Nemotron pass is a latency/memory fallback, not the accuracy default.
 
+Global re-clustering modes (`RECLUSTER_MODE`):
+
+- `auto` — `merge` for short sessions, `kmeans` from
+  `RECLUSTER_KMEANS_MIN_SECONDS` (default 900 s).
+- `merge` — centroid merge only.
+- `kmeans` — global re-cluster with `k = identities + RECLUSTER_KMEANS_EXTRA`
+  (or the expected speaker count).
+- `partition` — TFAF-lite: sweeps k, picks the best cosine silhouette, then
+  merges clusters that co-occur across the candidate partitions
+  (`RECLUSTER_PARTITION_CONSENSUS`, default 0.6). Opt-in only: on long20 the
+  silhouette rises monotonically with k, so it lands at k=11 and reaches DER
+  20.5 / purity 90.1 / 10 identities, while `kmeans` reaches DER 15.8 with 11
+  identities and the same purity. Measured in
+  `benchmark/results/pipeline/long20_partition_largev3.json`.
+
 ### Windowed orchestrator prototype
 
 For local experiments with >8 speakers, `windowed_diarize.py` splits audio into

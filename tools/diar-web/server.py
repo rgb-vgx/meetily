@@ -109,9 +109,12 @@ RECLUSTER_MIN_SEGMENTS = int(os.environ.get("RECLUSTER_MIN_SEGMENTS", "8"))
 # auto: merge for short sessions, global k-means for sessions >= 15 minutes.
 # Short-meeting k-means slightly reduced DER in the benchmark, so it is gated.
 RECLUSTER_MODE = os.environ.get("RECLUSTER_MODE", "auto").strip().lower()
-if RECLUSTER_MODE not in ("auto", "merge", "kmeans"):
+if RECLUSTER_MODE not in ("auto", "merge", "kmeans", "partition"):
     RECLUSTER_MODE = "auto"
 RECLUSTER_KMEANS_EXTRA = int(os.environ.get("RECLUSTER_KMEANS_EXTRA", "2"))
+RECLUSTER_PARTITION_CONSENSUS = float(
+    os.environ.get("RECLUSTER_PARTITION_CONSENSUS", "0.6")
+)
 RECLUSTER_KMEANS_MIN_SECONDS = float(
     os.environ.get("RECLUSTER_KMEANS_MIN_SECONDS", "900")
 )
@@ -1683,6 +1686,7 @@ async def refine_session(
             expected_speakers=expected_speakers,
             kmeans_extra=RECLUSTER_KMEANS_EXTRA,
             kmeans_min_seconds=RECLUSTER_KMEANS_MIN_SECONDS,
+            partition_consensus=RECLUSTER_PARTITION_CONSENSUS,
         )
         await send(
             ws,

@@ -188,7 +188,9 @@ def main() -> None:
     )
     parser.add_argument("--threshold", type=float, default=0.68)
     parser.add_argument(
-        "--mode", choices=("auto", "merge", "kmeans"), default="auto"
+        "--mode",
+        choices=("auto", "merge", "kmeans", "partition"),
+        default="auto",
     )
     parser.add_argument("--expected-speakers", type=int, default=None)
     parser.add_argument("--kmeans-extra", type=int, default=2)
