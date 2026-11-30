@@ -40,3 +40,6 @@ benchmark/scripts/meeting_dataset/
 # Superseded small-ASR results (large-v3 versions are committed)
 benchmark/results/pipeline/long20_recluster.json
 benchmark/results/pipeline/stress10_recluster.json
+
+# Prototype run outputs
+tools/diar-web/results/

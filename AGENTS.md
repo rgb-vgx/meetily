@@ -37,6 +37,7 @@ Run from the repository root:
 | Live speaker linker (helper mode) | [speaker_linker.py](tools/diar-web/speaker_linker.py) |
 | Live HTTP speaker tags and final HTTP diarization | [server.py](tools/diar-web/server.py), [running.sh](running.sh) |
 | Offline NeMo MSDD/TS-VAD final diarization | [msdd_diarize.py](tools/diar-web/msdd_diarize.py) |
+| Windowed Nemotron orchestrator prototype | [windowed_diarize.py](tools/diar-web/windowed_diarize.py), [run_windowed.sh](tools/diar-web/run_windowed.sh) |
 | Offline global re-clustering | [global_recluster.py](tools/diar-web/global_recluster.py) |
 | Evidence-validated LLM speaker naming | [llm_enrich.py](tools/diar-web/llm_enrich.py) |
 | Browser UI | [static/](tools/diar-web/static/) |

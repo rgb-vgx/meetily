@@ -70,18 +70,42 @@ names; it never edits transcript text or overrides enrollment names.
 
 Offline MSDD configuration:
 
-- `REFINE_DIARIZER=auto|msdd|http|pyannote|none` — final backend; `auto`
-  prefers MSDD, then HTTP, then pyannote.
+- `REFINE_DIARIZER=auto|msdd|http|pyannote|none` — final backend. `auto` runs
+  MSDD when `expected_speakers > MSDD_AUTO_MIN_SPEAKERS` (default 8) or the
+  session is at least `MSDD_AUTO_MIN_SECONDS` (default 600 s); otherwise it
+  uses HTTP/pyannote. `MSDD_AUTO_ALWAYS=1` forces MSDD for every session.
 - `MSDD_PYTHON` — NeMo 2.6 venv python (default
   `~/.local/share/meetily-msdd-venv/bin/python`).
 - `MSDD_SCRIPT` — `tools/diar-web/msdd_diarize.py`.
 - `MSDD_MODEL` / `MSDD_VAD_MODEL` — `diar_msdd_telephonic` /
   `vad_multilingual_marblenet`.
 - `MSDD_MAX_SPEAKERS`, `MSDD_TIMEOUT`, `MSDD_DEVICE`.
+- `MSDD_AUTO_ALWAYS`, `MSDD_AUTO_MIN_SPEAKERS`, `MSDD_AUTO_MIN_SECONDS`.
+- While MSDD runs, the service sends a status heartbeat every 10 s with elapsed
+  time and an estimated percentage.
 - The MSDD venv needs NeMo 2.6 (NeMo 3 removed MSDD), `numpy>=2` and
   `pyarrow>=20`; first run downloads the checkpoints to `~/.cache/torch/NeMo`.
 - MSDD output is already a trained global/overlap-aware pass, so the service
   skips the generic merge/k-means re-clustering for MSDD results.
+
+### Windowed orchestrator prototype
+
+For local experiments with >8 speakers, `windowed_diarize.py` splits audio into
+short windows, runs Nemotron per window, embeds local segments with ResNet34 and
+links identities across windows:
+
+```bash
+./tools/diar-web/run_windowed.sh \
+  --audio test/synthetic/diar-bench/clips/stress10.wav \
+  --truth test/synthetic/diar-bench/clips/stress10.rttm \
+  --window-seconds 20 --merge-threshold 0.60
+```
+
+Stress10 result: DER 22.9%, 22 global identities (truth 10) at threshold 0.60.
+It beats raw Nemotron on this clip but is worse than MSDD (8.0%) and the
+Nemotron+linker pipeline (14.8%): cross-window identity linking over-splits.
+The prototype is local-only and not on the live path; it is useful for testing
+active-window splitting and global linking ideas.
 
 HTTP diarization configuration:
 
