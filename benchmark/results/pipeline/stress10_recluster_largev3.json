@@ -1,0 +1,48 @@
+{
+  "audio": "test/synthetic/diar-bench/clips/stress10.wav",
+  "duration_s": 206.3,
+  "threshold": 0.68,
+  "mode": "auto",
+  "expected_speakers": null,
+  "ring_seconds": 236.3,
+  "baseline": {
+    "truth_speakers": 10,
+    "identities": 10,
+    "der": 14.8,
+    "accuracy": 88.1,
+    "purity": 92.1,
+    "ids_per_truth": 2.4,
+    "word_attribution": 95.4,
+    "words_checked": 497,
+    "reentry_stability": 100.0
+  },
+  "recluster": {
+    "truth_speakers": 10,
+    "identities": 10,
+    "der": 14.8,
+    "accuracy": 88.1,
+    "purity": 92.1,
+    "ids_per_truth": 2.4,
+    "word_attribution": 95.4,
+    "words_checked": 497,
+    "reentry_stability": 100.0
+  },
+  "stats": {
+    "applied": false,
+    "mode": "merge",
+    "reason": "no merge",
+    "k": 0,
+    "identities_before": 10,
+    "identities_after": 10,
+    "segments_total": 49,
+    "segments_used": 49,
+    "segments_skipped": 0,
+    "unknown_assigned": 0,
+    "conflicts_resolved": 0,
+    "separation": 0.0,
+    "inertia": 0.0,
+    "merge_threshold": 0.68,
+    "merges": [],
+    "duration_s": 206.28
+  }
+}

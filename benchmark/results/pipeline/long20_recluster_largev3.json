@@ -1,0 +1,48 @@
+{
+  "audio": "test/synthetic/long/stress10_20min.wav",
+  "duration_s": 1249.7,
+  "threshold": 0.68,
+  "mode": "auto",
+  "expected_speakers": null,
+  "ring_seconds": 1279.7,
+  "baseline": {
+    "truth_speakers": 10,
+    "identities": 9,
+    "der": 24.2,
+    "accuracy": 78.7,
+    "purity": 86.4,
+    "ids_per_truth": 3.1,
+    "word_attribution": 83.2,
+    "words_checked": 2483,
+    "reentry_stability": 70.0
+  },
+  "recluster": {
+    "truth_speakers": 10,
+    "identities": 11,
+    "der": 15.8,
+    "accuracy": 87.1,
+    "purity": 90.1,
+    "ids_per_truth": 2.8,
+    "word_attribution": 93.9,
+    "words_checked": 2483,
+    "reentry_stability": 70.0
+  },
+  "stats": {
+    "applied": true,
+    "mode": "kmeans",
+    "reason": "global k-means",
+    "k": 11,
+    "identities_before": 9,
+    "identities_after": 11,
+    "segments_total": 296,
+    "segments_used": 296,
+    "segments_skipped": 0,
+    "unknown_assigned": 0,
+    "conflicts_resolved": 0,
+    "separation": 0.3942,
+    "inertia": 103.9,
+    "merge_threshold": 0.68,
+    "merges": [],
+    "duration_s": 1249.68
+  }
+}

@@ -35,3 +35,12 @@
 Nemotron-3-Diarization + ResNet34 linker/enrollment + large-v3 ASR + ambiguity-aware word attribution + offline large-v3 refine + summary.
 
 For meetings >20 min, add global speaker resolution/offline re-clustering before production.
+
+## Global re-clustering + LLM naming (2026-11-30)
+
+- `tools/diar-web/global_recluster.py`: offline identity pass with `merge` (short sessions) and greedy k-means++ (sessions >= 15 min, `k = identities + 2` unless expected speakers are set); cannot-link on overlapping speech; preserves dominant old ids.
+- long20 (1,249.7 s), large-v3, same ASR and full-meeting linker ring for both arms: DER 24.2% -> 15.8%, frame accuracy 78.7% -> 87.1%, purity 86.4% -> 90.1%, word attribution 83.2% -> 93.9%, identities 9 -> 11 (truth 10), re-entry 70% unchanged.
+- stress10 control (206 s, auto mode = merge/no-op): all metrics unchanged (DER 14.8%, purity 92.1%, word attribution 95.4%, re-entry 100% with large-v3).
+- Service production ran the new code with GLOBAL_RECLUSTER=1, RECLUSTER_MODE=auto, LLM_NAMING=0 during the 2026-11-30 measurement; it was stopped afterwards to free the GPU for synthetic dataset generation. The interrupted live recording was recovered as `tools/diar-web/recordings/session-20261130-091247-940593-recovered.wav` (52.4 min).
+- `tools/diar-web/llm_enrich.py` + `LLM_NAMING=1`: evidence-validated speaker-name suggestions; off by default, never edits transcript text.
+- Results: `benchmark/results/pipeline/long20_recluster_largev3.json`, `stress10_recluster_largev3.json`; report: `benchmark/BAO_CAO_PIPELINE_MEETING_NOTE_WEB_TEST.docx`.
