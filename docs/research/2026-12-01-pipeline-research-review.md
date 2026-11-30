@@ -1,0 +1,44 @@
+# 2026-12-01 — Đánh giá research pipeline-improvement
+
+- **Nguồn:** [pipeline-improvement-research.md](../pipeline-improvement-research.md)
+- **Trạng thái:** đã đọc, chấp nhận một phần vào roadmap
+- **Liên quan:** [windowed Q&A](2026-12-01-windowed-diarization.prompt.md),
+  [windowed answer](2026-12-01-windowed-diarization.answer.md)
+
+## Kết luận ngắn
+
+Báo cáo chất lượng tốt, bám code và paper. Nó củng cố chẩn đoán của hướng
+windowed: **identity linking đang là bottleneck**, chưa phải window length.
+Không nên đổi model ngay; nên sửa correctness của live/final identity trước.
+
+## Điểm đúng và đáng làm
+
+1. **HTTP live bỏ qua linker/enrollment** — đúng, đây là lỗ hổng lớn nhất.
+2. **Mất tên enrollment sau final diarization** — đúng, đặc biệt với MSDD/HTTP
+   thay `state["diar"]` bằng ID mới.
+3. **Append-only live turns** — đúng; cần revision để tránh turn cũ/trùng.
+4. **Linker chưa bám paper** — clean embedding span, change-point, fold-back.
+5. **Front-end chưa A/B** — browser NS/AGC/AEC + server normalize có thể double
+   AGC và làm hại ASR/diar.
+6. **TFAF-lite / không ép speaker count** — đúng hướng cho global/windowed
+   linking; `k = identities + 2` hiện tại có thể over/under-split.
+7. **Metric còn thiếu** — tcpWER/cpWER, SCA/MAE, hallucination suite.
+
+## Điểm cần kiểm chứng
+
+- Số liệu paper (Slots Are Not Speakers, TFAF, VietASR, SE/NS) lấy từ domain
+  khác; chỉ dùng chọn hướng, không dùng làm kỳ vọng tuyệt đối.
+- “Linker luôn bật +0.57 DER dưới cap” cần A/B; stress10 10 người linker lại
+  cải thiện mạnh (27,9 → 14,8).
+- VietASR-68M/Nemotron offline final/MSDD telephonic cần benchmark thật trước
+  khi đổi default.
+- Một số line number trong báo cáo có thể lệch sau các commit gần đây.
+
+## Thứ tự thực hiện đề xuất
+
+1. P0.1 linker + enrollment cho HTTP live.
+2. P0.6 rematch enrollment sau final diarization.
+3. P0.5 revision turn (thay vì append-only).
+4. P0.8/P0.9 A/B browser NS/AGC và double AGC.
+5. P0.2–P0.4 linker clean embedding/change-point/fold-back.
+6. P1.3 final diarizer A/B; P1.4 TFAF-lite; metric MeetEval.
