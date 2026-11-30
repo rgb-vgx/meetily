@@ -60,6 +60,12 @@ class LinkerConfig:
     # Off by default: on long20 it produced 13 identities / DER 19.9 vs 12 /
     # 19.8 for the full segment, so keep it as an opt-in A/B knob.
     clean_embedding: bool = False
+    # Split a long segment when its start/end embeddings look like different
+    # speakers. Opt-in until A/B proves it on real meetings.
+    change_point_split: bool = False
+    change_point_min_s: float = 6.0
+    change_point_window_s: float = 1.5
+    change_point_threshold: float = 0.40
     # Keep the embedding cache bounded per session.
     cache_limit: int = 4000
 
@@ -379,6 +385,54 @@ class SpeakerLinker:
             if key in relabel:
                 segment["speaker"] = relabel[key]
 
+    async def _split_change_points(
+        self, prepared: list[dict], audio
+    ) -> list[dict]:
+        """Split a long segment when its endpoints mismatch acoustically."""
+        if not self.cfg.change_point_split:
+            return prepared
+        expanded: list[dict] = []
+        for segment in prepared:
+            start = float(segment.get("start", 0.0))
+            end = float(segment.get("end", 0.0))
+            duration = end - start
+            if duration <= self.cfg.change_point_min_s:
+                expanded.append(segment)
+                continue
+            window = min(self.cfg.change_point_window_s, duration / 3.0)
+            if window < 0.5:
+                expanded.append(segment)
+                continue
+            left_samples = audio.slice(start, start + window)
+            right_samples = audio.slice(end - window, end)
+            if (
+                left_samples is None
+                or right_samples is None
+                or left_samples.size < int(0.2 * 16000)
+                or right_samples.size < int(0.2 * 16000)
+            ):
+                expanded.append(segment)
+                continue
+            try:
+                left = _unit(await self.embed(left_samples))
+                right = _unit(await self.embed(right_samples))
+            except Exception:  # noqa: BLE001 - keep the segment
+                left = right = None
+            if (
+                left is not None
+                and right is not None
+                and _cosine(left, right) < self.cfg.change_point_threshold
+            ):
+                middle = (start + end) / 2.0
+                left_segment = dict(segment)
+                left_segment["end"] = middle
+                right_segment = dict(segment)
+                right_segment["start"] = middle
+                expanded.extend([left_segment, right_segment])
+            else:
+                expanded.append(segment)
+        return expanded
+
     async def label(self, segments: list[dict], audio, final: bool = False) -> list[dict]:
         """Return a copy of *segments* with session-level speaker identities."""
         if not segments:
@@ -395,6 +449,8 @@ class SpeakerLinker:
                 slot = 0
             segment["_slot"] = slot
             prepared.append(segment)
+        prepared.sort(key=lambda item: float(item.get("start", 0.0)))
+        prepared = await self._split_change_points(prepared, audio)
         prepared.sort(key=lambda item: float(item.get("start", 0.0)))
         for segment in prepared:
             slot = int(segment["_slot"])
