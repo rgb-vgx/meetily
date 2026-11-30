@@ -68,6 +68,31 @@ refined transcript -> summary.
 Optional `LLM_NAMING=1` asks the configured LLM for evidence-backed speaker
 names; it never edits transcript text or overrides enrollment names.
 
+Enrollment matching (`ENROLLMENTS_FILE`, `enrollments.json`):
+
+- Multi-sample: each name can keep up to 5 vectors; matching scores the mean of
+  the top-2 similarities (single-sample names fall back to their one vector).
+- `ENROLL_MIN_SPEECH_S` (default 2.0) — identities with less speech are not
+  named yet; the live path retries as the centroid improves.
+- `ENROLL_ASNORM=1` + `ENROLL_ASNORM_THRESHOLD` (default 1.0) — AS-Norm scoring
+  with the other session identities as cohort. Opt-in: the private
+  cross-session set has two speakers and one sample each, so it cannot be A/B
+  measured yet.
+- `ENROLL_THRESHOLD`/`ENROLL_MARGIN` still gate accept vs ambiguous; ambiguity
+  never produces a name.
+- The UI shows the enrollment score in the speaker badge tooltip.
+
+ASR hallucination thresholds are env-configurable instead of hard-coded:
+`FW_NO_SPEECH_THRESHOLD` (0.6), `FW_LOGPROB_FLOOR` (-1.0),
+`FW_COMPRESSION_MAX` (2.4), `FW_WORD_CONF_FLOOR` (0.45). Sweep them with
+`benchmark/scripts/calibrate_hallucination.py`; on the silence/noise clips both
+the energy gate and faster-whisper's own VAD already produce zero events, so
+the defaults stay unchanged.
+
+Word attribution: `WORD_AMBIGUOUS_MIN_PROB` (default 0.4) leaves an ambiguous
+overlap/boundary word unattributed when its ASR probability is low, instead of
+forcing it onto a speaker.
+
 Offline MSDD configuration:
 
 - `REFINE_DIARIZER=auto|msdd|http|pyannote|nemotron|none` — final backend.
@@ -220,6 +245,20 @@ bit-identical MeetEval tcpWER. On synthetic stress10 with the same ASR words,
 cpWER is MSDD 48.2 %, live Nemotron + linker 53.8 %, full-file Nemotron 61.3 %
 (8 slots collapse two speakers); see
 `benchmark/results/pipeline/stress10_wordspeaker.json`.
+
+Vietnamese-specialist ASR (P1.17) needs a venv with `sherpa-onnx`:
+
+```bash
+python3 benchmark/scripts/run_vi_asr.py --engine sherpa \
+  --model-dir ~/.local/share/vi-asr-sherpa \
+  --audio test/synthetic/diar-bench/clips/stress10.wav \
+  --ref-json test/synthetic/diar-bench/clips/stress10.json
+```
+
+Measured on synthetic stress10 (TTS voices, same text): Whisper large-v3 WER
+18.1 % vs the 86M Vietnamese zipformer 34.1 % (RTF 0.014 on CPU). The
+Vietnamese model is much faster but less accurate on this set, so large-v3
+stays the offline ASR.
 
 The benchmark uses synthetic TTS meetings and a small number of real
 recordings; results on real long meetings still need validation.

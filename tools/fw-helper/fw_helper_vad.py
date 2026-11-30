@@ -88,6 +88,12 @@ NORMALIZE_LEVEL = os.environ.get("FW_NORMALIZE_LEVEL", "1").lower() not in (
 # gate makes the silence/music policy explicit and tunable.
 VAD_GATE = os.environ.get("FW_VAD_GATE", "1").lower() not in ("0", "false", "no")
 MIN_GATE_RMS = float(os.environ.get("FW_MIN_GATE_RMS", "0.001"))
+# Hallucination thresholds. The defaults are the measured ones; override them
+# to sweep precision/recall on non-speech clips without editing the file.
+NO_SPEECH_THRESHOLD = float(os.environ.get("FW_NO_SPEECH_THRESHOLD", "0.6"))
+LOGPROB_FLOOR = float(os.environ.get("FW_LOGPROB_FLOOR", "-1.0"))
+COMPRESSION_MAX = float(os.environ.get("FW_COMPRESSION_MAX", "2.4"))
+WORD_CONF_FLOOR = float(os.environ.get("FW_WORD_CONF_FLOOR", "0.45"))
 HALLUCINATIONS = (
     "đăng ký kênh",
     "đăng kí kênh",
@@ -261,9 +267,9 @@ def main():
                 hotwords=HOTWORDS or None,
                 condition_on_previous_text=False,
                 word_timestamps=True,
-                no_speech_threshold=0.6,
-                log_prob_threshold=-1.0,
-                compression_ratio_threshold=2.4,
+                no_speech_threshold=NO_SPEECH_THRESHOLD,
+                log_prob_threshold=LOGPROB_FLOOR,
+                compression_ratio_threshold=COMPRESSION_MAX,
                 temperature=[0.0, 0.2, 0.4],
             )
         except Exception as error:  # noqa: BLE001
@@ -280,7 +286,7 @@ def main():
             no_speech = float(getattr(segment, "no_speech_prob", 0.0))
             avg_logprob = float(getattr(segment, "avg_logprob", 0.0))
             compression = float(getattr(segment, "compression_ratio", 0.0))
-            if no_speech > 0.6 and avg_logprob < -1.0:
+            if no_speech > NO_SPEECH_THRESHOLD and avg_logprob < LOGPROB_FLOOR:
                 continue
             words = []
             for word in getattr(segment, "words", None) or []:
@@ -301,10 +307,10 @@ def main():
             words_count = len(text.split())
             chars_per_second = len(text) / duration
             low_confidence = (
-                no_speech > 0.6
-                or avg_logprob < -1.0
-                or compression > 2.4
-                or (word_confidence is not None and word_confidence < 0.45)
+                no_speech > NO_SPEECH_THRESHOLD
+                or avg_logprob < LOGPROB_FLOOR
+                or compression > COMPRESSION_MAX
+                or (word_confidence is not None and word_confidence < WORD_CONF_FLOOR)
                 # Whisper can turn a 300 ms noise burst into a whole sentence.
                 or (duration < 0.6 and words_count >= 6)
                 or chars_per_second > 25.0
@@ -352,9 +358,9 @@ def main():
                 hotwords=HOTWORDS or None,
                 condition_on_previous_text=False,
                 word_timestamps=False,
-                no_speech_threshold=0.6,
-                log_prob_threshold=-1.0,
-                compression_ratio_threshold=2.4,
+                no_speech_threshold=NO_SPEECH_THRESHOLD,
+                log_prob_threshold=LOGPROB_FLOOR,
+                compression_ratio_threshold=COMPRESSION_MAX,
                 temperature=0.0,
             )
         except Exception:  # noqa: BLE001 - provisional text is best effort

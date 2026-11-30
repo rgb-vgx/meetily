@@ -21,9 +21,17 @@ def _unit(vector) -> Optional[np.ndarray]:
 
 
 class EnrollmentStore:
-    def __init__(self, path: str, max_samples: int = 5) -> None:
+    def __init__(
+        self,
+        path: str,
+        max_samples: int = 5,
+        top_k: int = 2,
+        asnorm_min_cohort: int = 3,
+    ) -> None:
         self.path = Path(path)
         self.max_samples = max_samples
+        self.top_k = top_k
+        self.asnorm_min_cohort = asnorm_min_cohort
         self.speakers: dict[str, list[np.ndarray]] = {}
         self.reload()
 
@@ -69,17 +77,77 @@ class EnrollmentStore:
         self.save()
         return True
 
-    def match(
-        self, embedding, threshold: float = 0.55, margin: float = 0.0
-    ) -> tuple[Optional[str], float]:
+    def _score(self, unit: np.ndarray, vectors: list[np.ndarray]) -> float:
+        """Multi-sample score: mean of the top-k sample similarities.
+
+        One sample per speaker falls back to that single similarity, so old
+        enrollments keep working unchanged.
+        """
+        similarities = sorted(
+            (float(np.dot(unit, vector)) for vector in vectors), reverse=True
+        )
+        if not similarities:
+            return 0.0
+        top = similarities[: max(1, min(self.top_k, len(similarities)))]
+        return sum(top) / len(top)
+
+    def asnorm_scores(
+        self, embedding, cohort: Optional[list] = None
+    ) -> list[tuple[float, str]]:
+        """AS-Norm style scores using other identities as the cohort.
+
+        The cohort is the session identities plus the other enrolled speakers;
+        callers pass it explicitly because the store does not know the session.
+        Without a usable cohort (fewer than ``asnorm_min_cohort`` scores or a
+        degenerate spread) the raw scores are returned unchanged.
+        """
         unit = _unit(embedding)
-        if unit is None or not self.speakers:
+        if unit is None:
+            return []
+        raw = [
+            (self._score(unit, vectors), name)
+            for name, vectors in self.speakers.items()
+        ]
+        raw.sort(reverse=True)
+        impostor = []
+        for vector in cohort or []:
+            impostor_unit = _unit(vector)
+            if impostor_unit is not None:
+                impostor.append(float(np.dot(unit, impostor_unit)))
+        if len(impostor) >= self.asnorm_min_cohort:
+            mean = float(np.mean(impostor))
+            deviation = float(np.std(impostor))
+            if deviation > 1e-4:
+                return [
+                    ((score - mean) / deviation, name) for score, name in raw
+                ]
+        return raw
+
+    def match(
+        self,
+        embedding,
+        threshold: float = 0.55,
+        margin: float = 0.0,
+        asnorm: bool = False,
+        cohort: Optional[list] = None,
+        asnorm_threshold: float = 1.0,
+    ) -> tuple[Optional[str], float]:
+        if asnorm:
+            scores = self.asnorm_scores(embedding, cohort)
+            threshold = asnorm_threshold
+        else:
+            unit = _unit(embedding)
+            if unit is None or not self.speakers:
+                return None, 0.0
+            scores = sorted(
+                (
+                    (self._score(unit, vectors), name)
+                    for name, vectors in self.speakers.items()
+                ),
+                reverse=True,
+            )
+        if not scores:
             return None, 0.0
-        scores = []
-        for name, vectors in self.speakers.items():
-            score = max(float(np.dot(unit, vector)) for vector in vectors)
-            scores.append((score, name))
-        scores.sort(reverse=True)
         best_score, best_name = scores[0]
         if best_score < threshold:
             return None, best_score

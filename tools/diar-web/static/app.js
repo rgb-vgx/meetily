@@ -176,6 +176,9 @@ function renderEntries(container, entries, emptyText) {
     badge.className = 'badge';
     badge.textContent = speakerLabel(entry.speaker, entry.speaker_name);
     if (entry.speaker) badge.style.color = colorFor(entry.speaker);
+    if (entry.speaker_name_score != null) {
+      badge.title = `Khớp giọng đã đăng ký · điểm ${entry.speaker_name_score}`;
+    }
     who.appendChild(badge);
     if (entry.low_confidence) {
       const warn = document.createElement('span');

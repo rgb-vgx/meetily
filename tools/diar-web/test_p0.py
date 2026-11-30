@@ -123,6 +123,20 @@ class MergeTests(unittest.TestCase):
         self.assertIsNotNone(result["speaker"])
         self.assertTrue(result["speaker_ambiguous"])
 
+    def test_low_confidence_overlap_word_is_left_unattributed(self):
+        state = {
+            "diar": [
+                {"start": 0.0, "end": 2.0, "speaker": 1},
+                {"start": 1.0, "end": 3.0, "speaker": 2},
+            ],
+            "asr": [{"id": 1, "start": 1.2, "end": 1.8, "text": "ừm",
+                     "words": [{"word": " ừm", "start": 1.2, "end": 1.8,
+                                "probability": 0.2}]}],
+        }
+        result = merge_speakers(state)["asr"][0]
+        self.assertIsNone(result["speaker"])
+        self.assertTrue(result["speaker_ambiguous"])
+
     def test_summary_skips_low_confidence_segments(self):
         entries = [
             {"start": 0.0, "end": 2.0, "text": "quyết định chốt", "speaker": 1},
@@ -348,9 +362,8 @@ class LinkerTests(unittest.TestCase):
             _identity_embed,
             LinkerConfig(
                 stable_lag_s=0.0,
-                new_speaker_s=2.5,
-                strong_mismatch=0.2,
-                strong_mismatch_s=2.0,
+                # Disagreement shorter than this must not create an identity.
+                new_speaker_s=5.0,
             ),
         )
         result = asyncio.run(linker.label(segments, audio))

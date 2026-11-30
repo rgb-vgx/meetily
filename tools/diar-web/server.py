@@ -332,6 +332,11 @@ SUMMARY_INCLUDE_LOW_CONF = os.environ.get("SUMMARY_INCLUDE_LOW_CONF", "0").lower
 )
 WORD_MIN_OVERLAP = float(os.environ.get("WORD_MIN_OVERLAP", "0.30"))
 WORD_AMBIGUOUS_SECOND = float(os.environ.get("WORD_AMBIGUOUS_SECOND", "0.25"))
+# P1.13: an ambiguous word (overlap/boundary) with low ASR confidence is left
+# unattributed instead of being forced onto a speaker.
+WORD_AMBIGUOUS_MIN_PROB = float(
+    os.environ.get("WORD_AMBIGUOUS_MIN_PROB", "0.4")
+)
 
 GLOSSARY_FILE = os.environ.get("GLOSSARY_FILE", str(ROOT / "glossary.json"))
 GLOSSARY = Glossary.load(GLOSSARY_FILE)
@@ -357,6 +362,16 @@ ENROLLMENTS_FILE = os.environ.get(
 ENROLL_THRESHOLD = float(os.environ.get("ENROLL_THRESHOLD", "0.50"))
 ENROLL_MARGIN = float(os.environ.get("ENROLL_MARGIN", "0.08"))
 ENROLLMENTS = EnrollmentStore(ENROLLMENTS_FILE)
+# P1.7/P1.8: AS-Norm scoring with a session cohort and multi-sample matching.
+# Both are opt-in: the private cross-session set has one sample per speaker and
+# two speakers, so they cannot be A/B measured here yet.
+ENROLL_ASNORM = os.environ.get("ENROLL_ASNORM", "0").lower() not in (
+    "0",
+    "false",
+    "no",
+)
+ENROLL_ASNORM_THRESHOLD = float(os.environ.get("ENROLL_ASNORM_THRESHOLD", "1.0"))
+ENROLL_MIN_SPEECH_S = float(os.environ.get("ENROLL_MIN_SPEECH_S", "2.0"))
 
 
 def build_session_prompt(context: str) -> str:
@@ -760,7 +775,19 @@ def _merge_words(item: dict, diar: list[dict]) -> list[dict]:
         if not text:
             continue
         speaker, ambiguous, _ = _speaker_span(start, end, diar)
-        if speaker is None and groups:
+        probability = raw_word.get("probability")
+        dropped = False
+        if (
+            speaker is not None
+            and ambiguous
+            and probability is not None
+            and float(probability) < WORD_AMBIGUOUS_MIN_PROB
+        ):
+            # Ambiguous boundary/overlap word with low confidence: leave it
+            # unattributed rather than guessing a speaker.
+            speaker = None
+            dropped = True
+        if speaker is None and groups and not dropped:
             # Keep a sentence together when a word falls just outside the
             # diarization coverage (common at utterance edges).
             if start - groups[-1]["end"] <= 0.6:
@@ -2163,9 +2190,20 @@ def _apply_enrollment_names(linker, state: dict, segments: list[dict]) -> None:
         # snapshots and improves later.
         if cached is None or cached[0] is None:
             centroid = linker.bank.get(identity)
-            if centroid is not None:
+            weight = linker.bank_weights.get(identity, 0.0)
+            if centroid is not None and weight >= ENROLL_MIN_SPEECH_S:
+                cohort = [
+                    vector
+                    for other, vector in linker.bank.items()
+                    if other != identity
+                ]
                 matched = ENROLLMENTS.match(
-                    centroid, ENROLL_THRESHOLD, ENROLL_MARGIN
+                    centroid,
+                    ENROLL_THRESHOLD,
+                    ENROLL_MARGIN,
+                    asnorm=ENROLL_ASNORM,
+                    cohort=cohort,
+                    asnorm_threshold=ENROLL_ASNORM_THRESHOLD,
                 )
                 if matched[0] is not None or cached is None:
                     cached = matched
@@ -2178,6 +2216,8 @@ def _apply_enrollment_names(linker, state: dict, segments: list[dict]) -> None:
                         flush=True,
                     )
         segment["speaker_name"] = cached[0] if cached else None
+        if cached and cached[0] is not None:
+            segment["speaker_name_score"] = round(float(cached[1]), 3)
 
 
 async def _rematch_enrollment_names(
@@ -2206,12 +2246,17 @@ async def _rematch_enrollment_names(
             continue
         segment.pop("speaker_name", None)
         by_speaker.setdefault(speaker, []).append(segment)
-    matched_count = 0
+    centroids: dict[object, np.ndarray] = {}
+    speech_s: dict[object, float] = {}
     for speaker, segments in by_speaker.items():
         segments.sort(
             key=lambda item: float(item.get("end", 0.0))
             - float(item.get("start", 0.0)),
             reverse=True,
+        )
+        speech_s[speaker] = sum(
+            max(0.0, float(item.get("end", 0.0)) - float(item.get("start", 0.0)))
+            for item in segments
         )
         vectors = []
         for segment in segments[:3]:
@@ -2229,16 +2274,30 @@ async def _rematch_enrollment_names(
         if not vectors:
             continue
         centroid = unit(np.mean(np.stack(vectors), axis=0))
-        if centroid is None:
+        if centroid is not None:
+            centroids[speaker] = centroid
+
+    matched_count = 0
+    for speaker, centroid in centroids.items():
+        if speech_s.get(speaker, 0.0) < ENROLL_MIN_SPEECH_S:
             continue
+        cohort = [
+            vector for other, vector in centroids.items() if other != speaker
+        ]
         name, score = ENROLLMENTS.match(
-            centroid, ENROLL_THRESHOLD, ENROLL_MARGIN
+            centroid,
+            ENROLL_THRESHOLD,
+            ENROLL_MARGIN,
+            asnorm=ENROLL_ASNORM,
+            cohort=cohort,
+            asnorm_threshold=ENROLL_ASNORM_THRESHOLD,
         )
         if name is None:
             continue
         matched_count += 1
-        for segment in segments:
+        for segment in by_speaker[speaker]:
             segment["speaker_name"] = name
+            segment["speaker_name_score"] = round(float(score), 3)
         print(
             f"[enroll] final identity={speaker} name={name} score={score:.3f}",
             flush=True,

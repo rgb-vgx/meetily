@@ -64,4 +64,15 @@ Không nên đổi model ngay; nên sửa correctness của live/final identity 
   âm tính trên long20: silhouette tăng đơn điệu theo k nên sweep chọn k=11,
   DER 20,5 / purity 90,1 / 10 identity, kém `kmeans` (DER 15,8, 11 identity,
   purity 90,1). Giữ opt-in, `auto` vẫn dùng kmeans.
-- Còn lại: P1.17 VietASR.
+- P1.7/P1.8: enrollment dùng top-2 similarity trung bình, thêm điều kiện
+  `ENROLL_MIN_SPEECH_S`; AS-Norm cohort = identity khác trong session, opt-in vì
+  bộ private chỉ có 2 người × 1 mẫu nên chưa A/B được.
+- P1.9/P1.13: điểm khớp enrollment hiện trong tooltip UI; từ ambiguous có
+  probability < `WORD_AMBIGUOUS_MIN_PROB` (0,4) để trống thay vì gán speaker.
+- P1.10: ngưỡng hallucination thành env (`FW_NO_SPEECH_THRESHOLD`,
+  `FW_LOGPROB_FLOOR`, `FW_COMPRESSION_MAX`, `FW_WORD_CONF_FLOOR`) + script sweep;
+  silence/noise vẫn 0 event ở mọi mức nên giữ default.
+- P1.17: VietASR-68M gốc chỉ có checkpoint icefall; dùng bản export sherpa-onnx
+  86M (Apache-2.0). Stress10: WER 34,1 % vs large-v3 18,1 %, RTF 0,014 CPU. Không
+  thay backend.
+- Còn lại: P1.15/P1.16 (denoise/dereverb), P1.18 (hotword), P1.11.

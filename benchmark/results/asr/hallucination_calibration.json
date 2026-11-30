@@ -1,0 +1,101 @@
+{
+  "model": "Systran/faster-whisper-large-v3",
+  "results": [
+    {
+      "clip": "silence.wav",
+      "grid": {
+        "no_speech": 0.6,
+        "logprob": -1.0,
+        "compression": 2.4,
+        "word_confidence": 0.45
+      },
+      "events": 0,
+      "chars": 0,
+      "durations": []
+    },
+    {
+      "clip": "silence.wav",
+      "grid": {
+        "no_speech": 0.5,
+        "logprob": -0.8,
+        "compression": 2.2,
+        "word_confidence": 0.5
+      },
+      "events": 0,
+      "chars": 0,
+      "durations": []
+    },
+    {
+      "clip": "silence.wav",
+      "grid": {
+        "no_speech": 0.4,
+        "logprob": -0.6,
+        "compression": 2.0,
+        "word_confidence": 0.55
+      },
+      "events": 0,
+      "chars": 0,
+      "durations": []
+    },
+    {
+      "clip": "silence.wav",
+      "grid": {
+        "no_speech": 0.6,
+        "logprob": -1.0,
+        "compression": 2.4,
+        "word_confidence": 0.0
+      },
+      "events": 0,
+      "chars": 0,
+      "durations": []
+    },
+    {
+      "clip": "noise.wav",
+      "grid": {
+        "no_speech": 0.6,
+        "logprob": -1.0,
+        "compression": 2.4,
+        "word_confidence": 0.45
+      },
+      "events": 0,
+      "chars": 0,
+      "durations": []
+    },
+    {
+      "clip": "noise.wav",
+      "grid": {
+        "no_speech": 0.5,
+        "logprob": -0.8,
+        "compression": 2.2,
+        "word_confidence": 0.5
+      },
+      "events": 0,
+      "chars": 0,
+      "durations": []
+    },
+    {
+      "clip": "noise.wav",
+      "grid": {
+        "no_speech": 0.4,
+        "logprob": -0.6,
+        "compression": 2.0,
+        "word_confidence": 0.55
+      },
+      "events": 0,
+      "chars": 0,
+      "durations": []
+    },
+    {
+      "clip": "noise.wav",
+      "grid": {
+        "no_speech": 0.6,
+        "logprob": -1.0,
+        "compression": 2.4,
+        "word_confidence": 0.0
+      },
+      "events": 0,
+      "chars": 0,
+      "durations": []
+    }
+  ]
+}
