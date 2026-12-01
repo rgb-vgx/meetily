@@ -8,6 +8,13 @@ metadata:
     app.kubernetes.io/part-of: meetily
 spec:
   replicas: 1
+  # Never run two web pods "just because" of a rollout: replace first, start
+  # after. The service is a single-writer orchestrator per session anyway.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: meetily-web
