@@ -2787,6 +2787,30 @@ async def relay_streaming_asr(
                 print(f"[stream_asr] completed id={state['id']} audio={state['audio_s']:.1f}s "
                       f"chars={len(text)}", flush=True)
                 state["completed"] += 1
+                # Live transcript: the local whisper helper used to fill
+                # session_state["asr"]; with the remote stream, append each
+                # completed utterance so snapshots (and therefore the main
+                # transcript pane) show text while recording. The offline
+                # refine replaces these entries after stop.
+                if session_state is not None and text:
+                    words = event.get("words") or []
+                    starts = [float(w.get("start", 0.0)) for w in words if w.get("start") is not None]
+                    ends = [float(w.get("end", 0.0)) for w in words if w.get("end") is not None]
+                    entry_start = min(starts) if starts else float(state.get("start", 0.0))
+                    entry_end = max(ends) if ends else float(state["audio_s"])
+                    session_state.setdefault("asr", []).append(
+                        {
+                            "id": f"live-{state['completed']}",
+                            "start": round(entry_start, 2),
+                            "end": round(max(entry_end, entry_start + 0.05), 2),
+                            "text": text,
+                            "words": words,
+                            "low_confidence": False,
+                            "streaming": True,
+                        }
+                    )
+                    if dirty is not None:
+                        dirty.set()
                 if speaker_tags and session_state is not None:
                     raw_turns = _speaker_turns_from_words(event.get("words") or [])
                     turns = raw_turns
