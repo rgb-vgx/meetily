@@ -34,6 +34,16 @@ import numpy as np
 import websockets
 from websockets.exceptions import ConnectionClosed
 
+from conf import apply_conf
+
+_CONF_APPLIED = apply_conf("web")
+if _CONF_APPLIED:
+    print(
+        f"[conf] loaded {len(_CONF_APPLIED)} settings from "
+        f"{os.environ.get('MEETILY_CONF', '/etc/meetily/conf.json')}",
+        flush=True,
+    )
+
 from audio_ring import AudioRing
 from embedding_client import EmbeddingClient
 from embedding_http import HttpEmbeddingClient

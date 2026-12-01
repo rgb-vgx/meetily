@@ -11,7 +11,14 @@ each one can scale, restart and be upgraded on its own.
 | `meetily-diar` | `meetily/diar:dev` | `nemo-speech serve`: realtime ASR + speaker tags, final diarization | `ws /v1/audio/transcriptions/realtime`, `POST /v1/audio/diarizations` |
 | `meetily-embed` | `meetily/embed:dev` | WeSpeaker ResNet34 speaker embeddings | `POST /embed` |
 
-The web service selects the microservice path through environment variables:
+All service configuration lives in one file, [`conf/conf.json`](../conf/conf.json).
+Kustomize turns it into the `meetily-conf` ConfigMap and every pod mounts it at
+`/etc/meetily/conf.json` (`MEETILY_CONF`). Editing that file and letting ArgoCD
+sync is the GitOps override path. Precedence is **environment > conf.json >
+built-in defaults**, so `docker run -e ...` and `running.sh` still win.
+
+Layout of the file: `common` (shared), `web`, `asr`, `embed`, `diar`.
+The web service selects the microservice path from the `web` section:
 
 ```
 LIVE_DIAR_MODE=http
@@ -82,10 +89,16 @@ kubectl -n argocd port-forward svc/argocd-server 8090:443
 open http://localhost:30443/
 ```
 
-Because ArgoCD reads the manifests from Git, commit and push `deploy/` before
-installing the Application. Images referenced as `:dev` are provided by
-`k3d image import`; for a real cluster push them to a registry and update the
-image names in `deploy/k8s/*.yaml`.
+Because ArgoCD reads the manifests from Git, commit and push `deploy/` and
+`conf/conf.json` before installing the Application. The kustomization reads
+`conf/conf.json` from outside its own directory, so ArgoCD needs
+`kustomize.buildOptions: --load-restrictor LoadRestrictionsNone` (set by
+`deploy/argocd/install.sh`); for a manual render use
+`kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s`.
+
+Images referenced as `:dev` are provided by `k3d image import`; for a real
+cluster push them to a registry and update the image names in
+`deploy/k8s/*.yaml`.
 
 ## MSDD (offline >8-speaker pass)
 

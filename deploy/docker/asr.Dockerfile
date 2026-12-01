@@ -13,11 +13,7 @@ COPY tools/diar-web /app/tools/diar-web
 COPY deploy/services/asr_service.py /app/deploy/services/asr_service.py
 
 ENV PYTHONUNBUFFERED=1 \
-    DIAR_WEB_DIR=/app/tools/diar-web \
-    HF_HOME=/hf \
-    OFFLINE_DEVICE=cpu \
-    OFFLINE_COMPUTE=int8 \
-    ASR_PORT=8080
+    DIAR_WEB_DIR=/app/tools/diar-web
 
 EXPOSE 8080
 CMD ["python3", "/app/deploy/services/asr_service.py"]

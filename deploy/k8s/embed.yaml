@@ -22,14 +22,8 @@ spec:
           image: meetily/embed:dev
           imagePullPolicy: IfNotPresent
           env:
-            - name: EMBEDDING_PORT
-              value: "8080"
-            - name: EMBEDDING_MODEL
-              value: "pyannote/wespeaker-voxceleb-resnet34-LM"
-            - name: EMBEDDING_DEVICE
-              value: "cpu"
-            - name: HF_HOME
-              value: "/hf"
+            - name: MEETILY_CONF
+              value: /etc/meetily/conf.json
           ports:
             - name: http
               containerPort: 8080
@@ -41,6 +35,9 @@ spec:
             periodSeconds: 10
             failureThreshold: 60
           volumeMounts:
+            - name: conf
+              mountPath: /etc/meetily
+              readOnly: true
             - name: hf
               mountPath: /hf
           resources:
@@ -50,6 +47,9 @@ spec:
             limits:
               memory: 6Gi
       volumes:
+        - name: conf
+          configMap:
+            name: meetily-conf
         - name: hf
           hostPath:
             path: /hf

@@ -18,18 +18,17 @@ RUN printf 'int cuda_stub_marker = 0;\n' > /stub.c \
 FROM ubuntu:22.04
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libgomp1 libstdc++6 ca-certificates curl \
+ && apt-get install -y --no-install-recommends libgomp1 libstdc++6 ca-certificates curl python3 \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=cudastub /stub/libcuda.so.1 /usr/lib/x86_64-linux-gnu/libcuda.so.1
-COPY deploy/services/run_diar.sh /usr/local/bin/run_diar.sh
-RUN chmod +x /usr/local/bin/run_diar.sh
+COPY tools/diar-web/conf.py /app/tools/diar-web/conf.py
+COPY deploy/services/run_diar.py /app/deploy/services/run_diar.py
 
+# Only non-configuration environment lives in the image; everything else comes
+# from /etc/meetily/conf.json (or explicit -e overrides).
 ENV LD_LIBRARY_PATH=/opt/nemo-speech/lib \
-    ASR_MODEL=/models/nemo/nemotron-3.5-asr-streaming-0.6b.q8_0.gguf \
-    DIAR_MODEL=/models/nemo/Nemotron-3-Diarization.q8_0.gguf \
-    DIAR_DEVICE=cpu \
-    DIAR_PORT=8080
+    DIAR_WEB_DIR=/app/tools/diar-web
 
 EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/run_diar.sh"]
+ENTRYPOINT ["python3", "/app/deploy/services/run_diar.py"]

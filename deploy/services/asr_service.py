@@ -33,6 +33,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(os.environ.get("DIAR_WEB_DIR", "/app/tools/diar-web"))))
 
+from conf import apply_conf  # noqa: E402
+
+CONF_APPLIED = apply_conf("asr")
+
 from offline_refine import transcribe_file  # noqa: E402
 
 MODEL = None

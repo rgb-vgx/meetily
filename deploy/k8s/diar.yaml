@@ -22,14 +22,8 @@ spec:
           image: meetily/diar:dev
           imagePullPolicy: IfNotPresent
           env:
-            - name: DIAR_PORT
-              value: "8080"
-            - name: DIAR_DEVICE
-              value: "cpu"
-            - name: ASR_MODEL
-              value: "/models/nemo-cache/models/nvidia/nemotron-3.5-asr-streaming-0.6b/1c8deaecc64b91f034d73e08dd8b64625eb3395d/nemotron-3.5-asr-streaming-0.6b.q8_0.gguf"
-            - name: DIAR_MODEL
-              value: "/models/nemo-cache/models/nvidia/Nemotron-3-Diarization/f667ed73aee57d40cc39428eb768b4fd87a0a29e/Nemotron-3-Diarization.q8_0.gguf"
+            - name: MEETILY_CONF
+              value: /etc/meetily/conf.json
           ports:
             - name: http
               containerPort: 8080
@@ -47,6 +41,9 @@ spec:
             initialDelaySeconds: 60
             periodSeconds: 30
           volumeMounts:
+            - name: conf
+              mountPath: /etc/meetily
+              readOnly: true
             - name: nemo-speech
               mountPath: /opt/nemo-speech
               readOnly: true
@@ -60,6 +57,9 @@ spec:
             limits:
               memory: 4Gi
       volumes:
+        - name: conf
+          configMap:
+            name: meetily-conf
         - name: nemo-speech
           hostPath:
             path: /opt/nemo-speech

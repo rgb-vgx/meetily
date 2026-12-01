@@ -21,14 +21,9 @@ spec:
         - name: web
           image: meetily/web:dev
           imagePullPolicy: IfNotPresent
-          envFrom:
-            - configMapRef:
-                name: meetily-config
           env:
-            - name: DIAR_WEB_HOST
-              value: "0.0.0.0"
-            - name: DIAR_WEB_PORT
-              value: "8443"
+            - name: MEETILY_CONF
+              value: /etc/meetily/conf.json
           ports:
             - name: http
               containerPort: 8443
@@ -45,6 +40,9 @@ spec:
             initialDelaySeconds: 20
             periodSeconds: 20
           volumeMounts:
+            - name: conf
+              mountPath: /etc/meetily
+              readOnly: true
             - name: data
               mountPath: /data
           resources:
@@ -54,6 +52,9 @@ spec:
             limits:
               memory: 1Gi
       volumes:
+        - name: conf
+          configMap:
+            name: meetily-conf
         - name: data
           hostPath:
             path: /data

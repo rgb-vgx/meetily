@@ -1,0 +1,44 @@
+{
+  "common": {
+    "HF_HOME": "/hf",
+    "PYTHONUNBUFFERED": "1"
+  },
+  "web": {
+    "DIAR_WEB_HOST": "0.0.0.0",
+    "DIAR_WEB_PORT": "8443",
+    "LIVE_DIAR_MODE": "http",
+    "LIVE_DIAR_HTTP_READY": "1",
+    "ASR_STREAM_URL": "ws://meetily-diar:8080/v1/audio/transcriptions/realtime",
+    "DIARIZATION_URL": "http://meetily-diar:8080",
+    "DIARIZATION_MODE": "offline",
+    "OFFLINE_REFINE": "1",
+    "OFFLINE_ASR_URL": "http://meetily-asr:8080",
+    "EMBEDDING_URL": "http://meetily-embed:8080",
+    "REFINE_DIARIZER": "auto",
+    "SPEAKER_LINKER": "1",
+    "GLOBAL_RECLUSTER": "1",
+    "RECLUSTER_MODE": "auto",
+    "LLM_NAMING": "0",
+    "AUTO_SUMMARY_AFTER_STOP": "0",
+    "RECORD_AUDIO": "1",
+    "ENROLLMENTS_FILE": "/data/enrollments.json",
+    "GLOSSARY_FILE": "/data/glossary.json"
+  },
+  "asr": {
+    "ASR_PORT": "8080",
+    "OFFLINE_MODEL": "Systran/faster-whisper-large-v3",
+    "OFFLINE_DEVICE": "cpu",
+    "OFFLINE_COMPUTE": "int8"
+  },
+  "embed": {
+    "EMBEDDING_PORT": "8080",
+    "EMBEDDING_MODEL": "pyannote/wespeaker-voxceleb-resnet34-LM",
+    "EMBEDDING_DEVICE": "cpu"
+  },
+  "diar": {
+    "DIAR_PORT": "8080",
+    "DIAR_DEVICE": "cpu",
+    "ASR_MODEL": "/models/nemo-cache/models/nvidia/nemotron-3.5-asr-streaming-0.6b/1c8deaecc64b91f034d73e08dd8b64625eb3395d/nemotron-3.5-asr-streaming-0.6b.q8_0.gguf",
+    "DIAR_MODEL": "/models/nemo-cache/models/nvidia/Nemotron-3-Diarization/f667ed73aee57d40cc39428eb768b4fd87a0a29e/Nemotron-3-Diarization.q8_0.gguf"
+  }
+}

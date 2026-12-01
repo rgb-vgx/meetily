@@ -3,8 +3,15 @@ kind: Kustomization
 namespace: meetily
 resources:
   - namespace.yaml
-  - config.yaml
   - web.yaml
   - diar.yaml
   - asr.yaml
   - embed.yaml
+configMapGenerator:
+  # Single source of truth: the repo's conf/conf.json. Editing that file and
+  # syncing through ArgoCD is the GitOps override path.
+  - name: meetily-conf
+    files:
+      - conf.json=../../conf/conf.json
+    options:
+      disableNameSuffixHash: true

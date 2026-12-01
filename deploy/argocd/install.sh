@@ -7,12 +7,22 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+echo "[argocd] allowing kustomize to read conf/conf.json outside the chart dir"
+kubectl -n argocd create configmap argocd-cm --dry-run=client -o yaml | kubectl apply -f - >/dev/null 2>&1 || true
+kubectl -n argocd patch configmap argocd-cm --type merge \
+  -p '{"data":{"kustomize.buildOptions":"--load-restrictor LoadRestrictionsNone"}}'
+
 echo "[argocd] applying upstream install manifests"
 kubectl apply -n argocd \
   -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
 
 echo "[argocd] waiting for the API server"
 kubectl -n argocd rollout status deploy/argocd-server --timeout=600s
+
+echo "[argocd] serving the API over HTTP for the local port-forward"
+kubectl -n argocd patch configmap argocd-cmd-params-cm --type merge \
+  -p '{"data":{"server.insecure":"true"}}'
+kubectl -n argocd rollout restart deployment/argocd-server >/dev/null
 
 echo "[argocd] registering the meetily application"
 kubectl apply -f "$HERE/application.yaml"
@@ -22,8 +32,8 @@ PASSWORD="$(kubectl -n argocd get secret argocd-initial-admin-secret \
 cat <<INFO
 
 ArgoCD UI (port-forward):
-  kubectl -n argocd port-forward svc/argocd-server 8090:443
-  open https://localhost:8090  (user: admin)
+  kubectl -n argocd port-forward svc/argocd-server 8090:80
+  open http://localhost:8090  (user: admin)
   password: $PASSWORD
 
 App status:

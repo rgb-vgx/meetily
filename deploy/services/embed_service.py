@@ -29,6 +29,10 @@ import numpy as np
 # embed_helper.py lives with the web service code in the image.
 sys.path.insert(0, str(Path(os.environ.get("DIAR_WEB_DIR", "/app/tools/diar-web"))))
 
+from conf import apply_conf  # noqa: E402
+
+CONF_APPLIED = apply_conf("embed")
+
 from embed_helper import build_backend  # noqa: E402
 
 BACKEND = None
