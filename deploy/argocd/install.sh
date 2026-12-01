@@ -7,14 +7,22 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+echo "[argocd] creating the argocd namespace"
+kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
+
+echo "[argocd] applying upstream install manifests"
+# --server-side avoids the 262144-byte annotation limit on the CRDs.
+kubectl apply --server-side --force-conflicts -n argocd \
+  -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+
 echo "[argocd] allowing kustomize to read conf/conf.json outside the chart dir"
-kubectl -n argocd create configmap argocd-cm --dry-run=client -o yaml | kubectl apply -f - >/dev/null 2>&1 || true
 kubectl -n argocd patch configmap argocd-cm --type merge \
   -p '{"data":{"kustomize.buildOptions":"--load-restrictor LoadRestrictionsNone"}}'
 
-echo "[argocd] applying upstream install manifests"
-kubectl apply -n argocd \
-  -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+echo "[argocd] serving the API over HTTP for the local port-forward"
+kubectl -n argocd patch configmap argocd-cmd-params-cm --type merge \
+  -p '{"data":{"server.insecure":"true"}}'
+kubectl -n argocd rollout restart deployment/argocd-server >/dev/null
 
 echo "[argocd] waiting for the API server"
 kubectl -n argocd rollout status deploy/argocd-server --timeout=600s

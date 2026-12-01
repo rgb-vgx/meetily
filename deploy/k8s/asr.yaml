@@ -17,11 +17,11 @@ spec:
         app.kubernetes.io/name: meetily-asr
         app.kubernetes.io/part-of: meetily
     spec:
-      securityContext:
-        privileged: true
       containers:
         - name: asr
           image: meetily/asr:cuda
+          securityContext:
+            privileged: true
           imagePullPolicy: IfNotPresent
           env:
             - name: MEETILY_CONF

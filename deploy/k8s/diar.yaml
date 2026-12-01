@@ -17,11 +17,11 @@ spec:
         app.kubernetes.io/name: meetily-diar
         app.kubernetes.io/part-of: meetily
     spec:
-      securityContext:
-        privileged: true
       containers:
         - name: diar
           image: meetily/diar:dev
+          securityContext:
+            privileged: true
           imagePullPolicy: IfNotPresent
           env:
             - name: MEETILY_CONF
