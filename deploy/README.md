@@ -54,12 +54,24 @@ that path.
 
 ## CPU vs GPU
 
-- Default manifests are CPU-only (`DIAR_DEVICE=cpu`, `OFFLINE_COMPUTE=int8`)
-  so the whole stack runs on a laptop. Expect ~1x realtime on a modern CPU.
-- On a GPU node add `resources.limits: nvidia.com/gpu: 1`, set
-  `runtimeClassName: nvidia` (or the cluster's GPU class), and change
-  `DIAR_DEVICE=cuda`, `OFFLINE_DEVICE=cuda`, `OFFLINE_COMPUTE=float16`,
-  `EMBEDDING_DEVICE=cuda`.
+The web service always runs on CPU; the three model services run on the GPU:
+
+| Service | Image (GPU) | Device setting |
+| --- | --- | --- |
+| asr | `meetily/asr:cuda` (ctranslate2 + cuBLAS/cuDNN wheels) | `OFFLINE_DEVICE=cuda`, `OFFLINE_COMPUTE=float16` |
+| embed | `meetily/embed:cuda` (torch cu128, pinned 2.8.0) | `EMBEDDING_DEVICE=cuda` |
+| diar | `meetily/diar:dev` (bundled cudart + ggml-cuda) | `DIAR_DEVICE=cuda` |
+
+The cluster has no NVIDIA device plugin, so the pods are `privileged` and
+mount the driver library and `/dev/nvidia*` nodes from the k3d node, which is
+created with `--gpus all`. If you install the NVIDIA device plugin, drop those
+hostPath mounts and use `resources.limits: nvidia.com/gpu: 1` plus
+`runtimeClassName: nvidia` instead.
+
+Measured on the RTX 3060 with this setup: 60 s Vietnamese clip transcribed by
+large-v3 in 9.9 s (float16 GPU) vs 19.7 s (CPU int8); diar and embedding keep
+~1.2 GB and ~0.4 GB resident. Switch back to CPU by setting the three device
+keys in `conf/conf.json` to `cpu` and using the `:dev` images for asr/embed.
 
 ## Local cluster with ArgoCD (k3d)
 
