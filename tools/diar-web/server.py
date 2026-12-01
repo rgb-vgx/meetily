@@ -2757,6 +2757,8 @@ async def relay_streaming_asr(
         "speech_s": 0.0,
         "silence_s": 0.0,
         "last_commit_s": 0.0,
+        "utt_start_s": 0.0,
+        "pending_offsets": [],
     }
 
     async def reader():
@@ -2820,6 +2822,20 @@ async def relay_streaming_asr(
                             dirty.set()
             elif kind.endswith("completed"):
                 text = (event.get("transcript") or state["text"]).strip()
+                offset = (
+                    state["pending_offsets"].pop(0)
+                    if state["pending_offsets"]
+                    else state["utt_start_s"]
+                )
+                if event.get("words"):
+                    event["words"] = [
+                        {
+                            **word,
+                            "start": float(word.get("start", 0.0)) + offset,
+                            "end": float(word.get("end", 0.0)) + offset,
+                        }
+                        for word in event["words"]
+                    ]
                 state["text"] = ""
                 print(f"[stream_asr] completed id={state['id']} audio={state['audio_s']:.1f}s "
                       f"chars={len(text)}", flush=True)
@@ -2944,6 +2960,8 @@ async def relay_streaming_asr(
                           f"speech={state['speech_s']:.1f}s", flush=True)
                 except ConnectionClosed:
                     break
+                state["pending_offsets"].append(state["utt_start_s"])
+                state["utt_start_s"] = state["audio_s"]
                 state["last_commit_s"] = state["audio_s"]
                 state["speech_s"] = 0.0
                 state["silence_s"] = 0.0
@@ -3133,7 +3151,7 @@ async def handler(ws, path=None):
         if SPEAKER_LINKER:
             embed_client = make_embedding_client()
             if await embed_client.start():
-                linker = SpeakerLinker(embed_client.embed)
+                linker = SpeakerLinker(embed_client.embed, trust_raw_slots=(LIVE_DIAR_MODE != "http"))
             else:
                 embed_client = None
                 await send(

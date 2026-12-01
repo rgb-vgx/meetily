@@ -91,9 +91,14 @@ class SpeakerLinker:
         self,
         embed: Callable[[np.ndarray], Awaitable[Optional[np.ndarray]]],
         config: Optional[LinkerConfig] = None,
+        trust_raw_slots: bool = True,
     ) -> None:
         self.embed = embed
         self.cfg = config or LinkerConfig()
+        # HTTP live mode receives per-utterance local tags (always 1..k within
+        # one completion), so the tag says nothing about the session-wide
+        # speaker. In that mode identities come from the embedding bank only.
+        self.trust_raw_slots = trust_raw_slots
         self.bank: dict[int, np.ndarray] = {}
         self.bank_weights: dict[int, float] = {}
         self.slot_identity: dict[int, int] = {}
@@ -105,8 +110,9 @@ class SpeakerLinker:
         self.slot_subcentroids: dict[int, dict[int, np.ndarray]] = {}
         self.last_split_time = 0.0
         # Raw diarization slots 1..8 are valid provisional identities. New
-        # identities for reused slots start above that range.
-        self.next_identity = 9
+        # identities for reused slots start above that range. In embedding-only
+        # mode the raw tags mean nothing, so identities start from 1.
+        self.next_identity = 1 if not self.trust_raw_slots else 9
 
     def _new_identity(self) -> int:
         identity = self.next_identity
@@ -217,6 +223,25 @@ class SpeakerLinker:
             identity: _cosine(embedding, centroid)
             for identity, centroid in self.bank.items()
         }
+
+        if not self.trust_raw_slots:
+            best_identity, best_score = -1, -1.0
+            for identity, score in sorted(scores.items(), key=lambda item: item[1], reverse=True):
+                if score >= self.cfg.threshold:
+                    best_identity, best_score = identity, score
+                    break
+            if best_identity > 0:
+                self.slot_identity[slot] = best_identity
+                return best_identity
+            if duration < self.cfg.min_speech_s:
+                # Too short to justify a new speaker; leave it unknown.
+                return None
+            new_identity = self._new_identity()
+            self.slot_identity[slot] = new_identity
+            self.bank[new_identity] = embedding.copy()
+            self.bank_weights[new_identity] = max(0.1, duration)
+            return new_identity
+
         current_score = scores.get(current, -1.0) if current is not None else -1.0
 
         # The best identity from another slot, if it is a very strong match and
@@ -459,9 +484,11 @@ class SpeakerLinker:
             duration = max(0.0, end - start)
 
             identity = self.slot_identity.get(slot)
-            if duration >= self.cfg.min_segment_s and (
-                final or end <= latest - self.cfg.stable_lag_s
-            ):
+            # In HTTP live mode every incoming turn already belongs to a
+            # completed utterance: it is stable by definition, and waiting for
+            # stable_lag would leave it unlabeled until the next completion.
+            stable = final or not self.trust_raw_slots or end <= latest - self.cfg.stable_lag_s
+            if duration >= self.cfg.min_segment_s and stable:
                 key = (round(start, 2), round(end, 2), slot)
                 embedding = self.cache.get(key)
                 if embedding is None:
