@@ -33,6 +33,14 @@ EMBEDDING_URL=http://meetily-embed:8080
 Empty `OFFLINE_ASR_URL`/`EMBEDDING_URL` falls back to the old local
 subprocesses, so `running.sh` on a workstation keeps working unchanged.
 
+The nemo-speech realtime stream ignores `endpointing_ms` for this RNNT model:
+it only emits a completed utterance (and therefore speaker tags) when the
+client commits. `meetily-web` therefore does its own energy endpointing and
+sends `input_audio_buffer.commit` after `ASR_ENDPOINT_SILENCE_SECONDS` (0.6 s)
+of silence, once at least `ASR_ENDPOINT_MIN_SPEECH_SECONDS` of speech was
+heard. Tune these four `web` keys in `conf/conf.json` if turns split too
+eagerly or too late.
+
 ## Build images
 
 ```bash

@@ -245,6 +245,14 @@ NEMO_FINAL_TIMEOUT = int(os.environ.get("NEMO_FINAL_TIMEOUT", "1800"))
 PYANNOTE_LIVE = os.environ.get("PYANNOTE_LIVE", "0").lower() not in ("0", "false", "no")
 # Draft chunks are emitted at most this often instead of streaming every delta.
 ASR_DRAFT_INTERVAL_S = float(os.environ.get("ASR_DRAFT_INTERVAL_SECONDS", "2"))
+# The nemo-speech realtime endpoint never emits completed utterances on its
+# own (endpointing_ms is ignored for this RNNT stream), so the relay performs
+# local energy endpointing and sends input_audio_buffer.commit on silence.
+# Speaker tags only arrive with a completed utterance.
+ASR_ENDPOINT_SILENCE_S = float(os.environ.get("ASR_ENDPOINT_SILENCE_SECONDS", "0.6"))
+ASR_ENDPOINT_MIN_SPEECH_S = float(os.environ.get("ASR_ENDPOINT_MIN_SPEECH_SECONDS", "1.0"))
+ASR_ENDPOINT_MIN_GAP_S = float(os.environ.get("ASR_ENDPOINT_MIN_GAP_SECONDS", "1.0"))
+ASR_ENDPOINT_RMS = float(os.environ.get("ASR_ENDPOINT_RMS", "0.01"))
 PYANNOTE_LIVE_SCRIPT = str(ROOT / "pyannote_live.py")
 PYANNOTE_LIVE_WINDOW_S = float(os.environ.get("PYANNOTE_LIVE_WINDOW_SECONDS", "40"))
 PYANNOTE_LIVE_INTERVAL_S = float(os.environ.get("PYANNOTE_LIVE_INTERVAL_SECONDS", "10"))
@@ -2746,6 +2754,9 @@ async def relay_streaming_asr(
         "sent_at_s": 0.0,
         "audio_s": 0.0,
         "completed": 0,
+        "speech_s": 0.0,
+        "silence_s": 0.0,
+        "last_commit_s": 0.0,
     }
 
     async def reader():
@@ -2914,7 +2925,28 @@ async def relay_streaming_asr(
             frames = await queue.get()
             if frames is None:
                 break
-            state["audio_s"] += float(frames.size) / 16000.0
+            duration = float(frames.size) / 16000.0
+            state["audio_s"] += duration
+            rms = float(np.sqrt(np.mean(np.square(frames, dtype=np.float64)))) if frames.size else 0.0
+            if rms >= ASR_ENDPOINT_RMS:
+                state["speech_s"] += duration
+                state["silence_s"] = 0.0
+            else:
+                state["silence_s"] += duration
+            if (
+                state["speech_s"] >= ASR_ENDPOINT_MIN_SPEECH_S
+                and state["silence_s"] >= ASR_ENDPOINT_SILENCE_S
+                and state["audio_s"] - state["last_commit_s"] >= ASR_ENDPOINT_MIN_GAP_S
+            ):
+                try:
+                    await send(remote, {"type": "input_audio_buffer.commit"})
+                    print(f"[stream_asr] endpoint commit audio={state['audio_s']:.1f}s "
+                          f"speech={state['speech_s']:.1f}s", flush=True)
+                except ConnectionClosed:
+                    break
+                state["last_commit_s"] = state["audio_s"]
+                state["speech_s"] = 0.0
+                state["silence_s"] = 0.0
             pcm16 = (np.clip(frames, -1.0, 1.0) * 32767).astype("<i2").tobytes()
             try:
                 await remote.send(pcm16)
