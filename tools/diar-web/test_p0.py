@@ -211,6 +211,39 @@ class EnrollmentTests(unittest.TestCase):
             self.assertLess(score, 0.55)
 
 
+class ActivityGateTests(unittest.TestCase):
+    DIAR = [{"start": 0.0, "end": 2.0, "speaker": 1}]
+
+    def _drop(self, entries):
+        from server import _drop_inactive_entries
+
+        return _drop_inactive_entries(entries, self.DIAR, pad=0.5)
+
+    def test_low_confidence_entry_far_from_speech_is_dropped(self):
+        entries = [
+            {"start": 0.5, "end": 1.5, "text": "trong turn", "low_confidence": False},
+            {"start": 30.0, "end": 31.0, "text": "hallucination", "low_confidence": True},
+        ]
+        kept, dropped = self._drop(entries)
+        self.assertEqual(dropped, 1)
+        self.assertEqual([entry["text"] for entry in kept], ["trong turn"])
+
+    def test_confident_text_is_never_dropped(self):
+        entries = [
+            {"start": 30.0, "end": 31.0, "text": "diar bỏ sót", "low_confidence": False},
+        ]
+        kept, dropped = self._drop(entries)
+        self.assertEqual(dropped, 0)
+        self.assertEqual(len(kept), 1)
+
+    def test_padding_keeps_entries_next_to_a_turn(self):
+        entries = [
+            {"start": 2.2, "end": 2.8, "text": "sát turn", "low_confidence": True},
+        ]
+        _, dropped = self._drop(entries)
+        self.assertEqual(dropped, 0)
+
+
 class GlossaryTests(unittest.TestCase):
     def test_alias_replacement_and_hotwords(self):
         glossary = Glossary(

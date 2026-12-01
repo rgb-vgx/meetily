@@ -81,4 +81,8 @@ Không nên đổi model ngay; nên sửa correctness của live/final identity 
 - P1.18: `OFFLINE_HOTWORDS`/`LLM_HOTWORDS` chọn term bằng LLM nhưng bắt buộc
   xuất hiện nguyên văn trong ngữ cảnh; vẫn mặc định tắt vì đã đo được hiện tượng
   Whisper echo danh sách hotword.
-- Còn lại: P1.11 (ASR không tự quyết vùng speech).
+- P1.11: `OFFLINE_ACTIVITY_GATE` (opt-in) bỏ entry ASR low-confidence nằm xa
+  mọi turn diarization > `OFFLINE_ACTIVITY_PAD_S`; text confidence cao không bị
+  bỏ vì diar có thể sót tiếng nói.
+- Đã xử lý xong toàn bộ P0 và P1 (trừ các mục cần dữ liệu/hạ tầng riêng: P1.17
+  bản VietASR gốc cần icefall, AS-Norm cần bộ cross-session nhiều mẫu hơn).

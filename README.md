@@ -106,6 +106,10 @@ Offline refinement options (all opt-in):
   `OFFLINE_HOTWORDS_MAX` (default 15) terms. Every LLM term must appear
   verbatim in the session context, and hotwords remain off by default because
   faster-whisper was measured echoing a word list instead of transcribing.
+- `OFFLINE_ACTIVITY_GATE=1` drops low-confidence final ASR entries that sit
+  more than `OFFLINE_ACTIVITY_PAD_S` (default 0.5 s) from any diarization turn.
+  High-confidence text is never dropped because diarization can miss speech,
+  so the ASR still does not get to invent speech on its own.
 
 Offline MSDD configuration:
 

@@ -416,6 +416,16 @@ LLM_HOTWORDS = os.environ.get("LLM_HOTWORDS", "0").lower() not in (
     "no",
 )
 OFFLINE_HOTWORDS_MAX = int(os.environ.get("OFFLINE_HOTWORDS_MAX", "15"))
+# P1.11: do not let the ASR alone decide that a region is speech. When enabled,
+# a low-confidence offline entry with no diarization activity nearby is dropped
+# instead of being shown as an unattributed turn. High-confidence text is never
+# dropped: diarization can miss real speech.
+OFFLINE_ACTIVITY_GATE = os.environ.get("OFFLINE_ACTIVITY_GATE", "0").lower() not in (
+    "0",
+    "false",
+    "no",
+)
+OFFLINE_ACTIVITY_PAD_S = float(os.environ.get("OFFLINE_ACTIVITY_PAD_S", "0.5"))
 AUTO_SUMMARY_AFTER_STOP = os.environ.get("AUTO_SUMMARY_AFTER_STOP", "1").lower() not in (
     "0",
     "false",
@@ -773,6 +783,36 @@ def _join_words(words: list[dict]) -> str:
     if any(text[:1].isspace() for text in raw):
         return "".join(raw).strip()
     return " ".join(text.strip() for text in raw).strip()
+
+
+def _has_diar_activity(start: float, end: float, diar: list[dict], pad: float) -> bool:
+    """True when a diarization turn overlaps the span or sits within ``pad`` s."""
+    for segment in diar:
+        seg_start = float(segment.get("start", 0.0))
+        seg_end = float(segment.get("end", 0.0))
+        if seg_end + pad < start or seg_start - pad > end:
+            continue
+        return True
+    return False
+
+
+def _drop_inactive_entries(
+    entries: list[dict], diar: list[dict], pad: float = 0.5
+) -> tuple[list[dict], int]:
+    """Drop low-confidence ASR entries far from any diarization activity."""
+    kept: list[dict] = []
+    dropped = 0
+    for entry in entries:
+        if entry.get("low_confidence") and not _has_diar_activity(
+            float(entry.get("start", 0.0)),
+            float(entry.get("end", 0.0)),
+            diar,
+            pad,
+        ):
+            dropped += 1
+            continue
+        kept.append(entry)
+    return kept, dropped
 
 
 def _merge_words(item: dict, diar: list[dict]) -> list[dict]:
@@ -1875,6 +1915,18 @@ async def refine_session(
             )
         except Exception as error:  # noqa: BLE001 - names are optional
             print(f"[enroll] final rematch failed: {error}", flush=True)
+
+    if OFFLINE_ACTIVITY_GATE and diar_for_merge:
+        entries, dropped = _drop_inactive_entries(
+            entries, diar_for_merge, OFFLINE_ACTIVITY_PAD_S
+        )
+        if dropped:
+            print(f"[refine] activity gate dropped {dropped} entries", flush=True)
+            await send(
+                ws,
+                {"type": "status", "stage": "refining", "component": "gate",
+                 "message": f"bỏ {dropped} đoạn ASR ngoài vùng có tiếng nói"},
+            )
 
     refined = merge_speakers({"diar": diar_for_merge, "asr": entries})["asr"]
     speaker_names = {}
