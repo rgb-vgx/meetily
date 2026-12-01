@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: meetily-embed
+  namespace: meetily
+  labels:
+    app.kubernetes.io/name: meetily-embed
+    app.kubernetes.io/part-of: meetily
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: meetily-embed
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: meetily-embed
+        app.kubernetes.io/part-of: meetily
+    spec:
+      containers:
+        - name: embed
+          image: meetily/embed:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: EMBEDDING_PORT
+              value: "8080"
+            - name: EMBEDDING_MODEL
+              value: "pyannote/wespeaker-voxceleb-resnet34-LM"
+            - name: EMBEDDING_DEVICE
+              value: "cpu"
+            - name: HF_HOME
+              value: "/hf"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 60
+          volumeMounts:
+            - name: hf
+              mountPath: /hf
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              memory: 6Gi
+      volumes:
+        - name: hf
+          hostPath:
+            path: /hf
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: meetily-embed
+  namespace: meetily
+  labels:
+    app.kubernetes.io/name: meetily-embed
+    app.kubernetes.io/part-of: meetily
+spec:
+  selector:
+    app.kubernetes.io/name: meetily-embed
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

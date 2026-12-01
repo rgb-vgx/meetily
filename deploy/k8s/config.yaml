@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: meetily-config
+  namespace: meetily
+  labels:
+    app.kubernetes.io/part-of: meetily
+data:
+  # Live path: the diar service is the realtime ASR + speaker-tag source.
+  LIVE_DIAR_MODE: "http"
+  LIVE_DIAR_HTTP_READY: "1"
+  ASR_STREAM_URL: "ws://meetily-diar:8080/v1/audio/transcriptions/realtime"
+  DIARIZATION_URL: "http://meetily-diar:8080"
+  # Offline path: whisper service for ASR, diar service for final diarization.
+  OFFLINE_REFINE: "1"
+  OFFLINE_ASR_URL: "http://meetily-asr:8080"
+  REFINE_DIARIZER: "auto"
+  # Speaker linker embeds through the embedding service.
+  SPEAKER_LINKER: "1"
+  EMBEDDING_URL: "http://meetily-embed:8080"
+  # Re-clustering and naming stay on their measured defaults.
+  GLOBAL_RECLUSTER: "1"
+  RECLUSTER_MODE: "auto"
+  LLM_NAMING: "0"
+  AUTO_SUMMARY_AFTER_STOP: "0"
+  # Local storage for recordings, enrollments, glossary.
+  RECORD_AUDIO: "1"
+  ENROLLMENTS_FILE: "/data/enrollments.json"
+  GLOSSARY_FILE: "/data/glossary.json"
+  HF_HOME: "/hf"
+  PYTHONUNBUFFERED: "1"

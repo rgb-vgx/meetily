@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: meetily-web
+  namespace: meetily
+  labels:
+    app.kubernetes.io/name: meetily-web
+    app.kubernetes.io/part-of: meetily
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: meetily-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: meetily-web
+        app.kubernetes.io/part-of: meetily
+    spec:
+      containers:
+        - name: web
+          image: meetily/web:dev
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: meetily-config
+          env:
+            - name: DIAR_WEB_HOST
+              value: "0.0.0.0"
+            - name: DIAR_WEB_PORT
+              value: "8443"
+          ports:
+            - name: http
+              containerPort: 8443
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: data
+          hostPath:
+            path: /data
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: meetily-web
+  namespace: meetily
+  labels:
+    app.kubernetes.io/name: meetily-web
+    app.kubernetes.io/part-of: meetily
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: meetily-web
+  ports:
+    - name: http
+      port: 8443
+      targetPort: http
+      nodePort: 30443

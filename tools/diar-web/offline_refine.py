@@ -62,25 +62,17 @@ def emit(payload: dict) -> None:
     print(json.dumps(payload, ensure_ascii=False), flush=True)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--audio", required=True)
-    parser.add_argument("--language", default="vi")
-    parser.add_argument("--model", default=os.environ.get("OFFLINE_MODEL", "Systran/faster-whisper-large-v3"))
-    parser.add_argument("--device", default=os.environ.get("OFFLINE_DEVICE", "cuda"))
-    parser.add_argument("--compute", default=os.environ.get("OFFLINE_COMPUTE", "float16"))
-    parser.add_argument("--prompt", default="")
-    parser.add_argument("--hotwords", default="")
-    args = parser.parse_args()
-
-    started = time.time()
-    emit({"type": "status", "stage": "loading", "model": args.model})
-    model = WhisperModel(args.model, device=args.device, compute_type=args.compute)
-    emit({"type": "ready", "model": args.model, "load_ms": int((time.time() - started) * 1000)})
-
+def transcribe_file(
+    model,
+    audio_path: str,
+    language: str = "vi",
+    prompt: str = "",
+    hotwords: str = "",
+) -> list[dict]:
+    """Transcribe one file (or numpy array) and return the ASR entries."""
     segments, _ = model.transcribe(
-        args.audio,
-        language=None if args.language in ("", "auto") else args.language,
+        audio_path,
+        language=None if language in ("", "auto") else language,
         vad_filter=True,
         vad_parameters=VadOptions(
             threshold=0.55,
@@ -90,8 +82,8 @@ def main() -> None:
             max_speech_duration_s=30,
         ),
         beam_size=5,
-        initial_prompt=args.prompt or None,
-        hotwords=args.hotwords or None,
+        initial_prompt=prompt or None,
+        hotwords=hotwords or None,
         condition_on_previous_text=False,
         word_timestamps=True,
         no_speech_threshold=0.6,
@@ -100,14 +92,13 @@ def main() -> None:
         temperature=[0.0, 0.2, 0.4],
     )
 
+    entries: list[dict] = []
     next_id = 0
-    count = 0
     for segment in segments:
         text = segment.text.strip()
         if not text or is_bad_text(text):
             continue
         next_id += 1
-        count += 1
         words = []
         for word in getattr(segment, "words", None) or []:
             word_text = str(getattr(word, "word", "")).strip()
@@ -131,7 +122,7 @@ def main() -> None:
             or (duration < 0.6 and len(text.split()) >= 6)
             or (len(text) / duration) > 25.0
         )
-        emit(
+        entries.append(
             {
                 "type": "asr",
                 "id": next_id,
@@ -146,6 +137,31 @@ def main() -> None:
                 "low_confidence": low_confidence,
             }
         )
+    return entries
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--audio", required=True)
+    parser.add_argument("--language", default="vi")
+    parser.add_argument("--model", default=os.environ.get("OFFLINE_MODEL", "Systran/faster-whisper-large-v3"))
+    parser.add_argument("--device", default=os.environ.get("OFFLINE_DEVICE", "cuda"))
+    parser.add_argument("--compute", default=os.environ.get("OFFLINE_COMPUTE", "float16"))
+    parser.add_argument("--prompt", default="")
+    parser.add_argument("--hotwords", default="")
+    args = parser.parse_args()
+
+    started = time.time()
+    emit({"type": "status", "stage": "loading", "model": args.model})
+    model = WhisperModel(args.model, device=args.device, compute_type=args.compute)
+    emit({"type": "ready", "model": args.model, "load_ms": int((time.time() - started) * 1000)})
+
+    entries = transcribe_file(
+        model, args.audio, args.language, args.prompt, args.hotwords
+    )
+    for entry in entries:
+        emit(entry)
+    count = len(entries)
 
     emit({"type": "done", "segments": count, "elapsed_s": round(time.time() - started, 2)})
 

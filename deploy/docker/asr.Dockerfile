@@ -1,0 +1,23 @@
+# Offline ASR service: faster-whisper (large-v3 by default).
+# The model is downloaded at first start into the mounted HF cache.
+FROM python:3.12-slim
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+RUN pip install --no-cache-dir "faster-whisper>=1.1" "numpy>=1.26"
+
+COPY tools/diar-web /app/tools/diar-web
+COPY deploy/services/asr_service.py /app/deploy/services/asr_service.py
+
+ENV PYTHONUNBUFFERED=1 \
+    DIAR_WEB_DIR=/app/tools/diar-web \
+    HF_HOME=/hf \
+    OFFLINE_DEVICE=cpu \
+    OFFLINE_COMPUTE=int8 \
+    ASR_PORT=8080
+
+EXPOSE 8080
+CMD ["python3", "/app/deploy/services/asr_service.py"]

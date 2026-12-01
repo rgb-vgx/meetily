@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: meetily-asr
+  namespace: meetily
+  labels:
+    app.kubernetes.io/name: meetily-asr
+    app.kubernetes.io/part-of: meetily
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: meetily-asr
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: meetily-asr
+        app.kubernetes.io/part-of: meetily
+    spec:
+      containers:
+        - name: asr
+          image: meetily/asr:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ASR_PORT
+              value: "8080"
+            - name: OFFLINE_MODEL
+              value: "Systran/faster-whisper-large-v3"
+            - name: OFFLINE_DEVICE
+              value: "cpu"
+            - name: OFFLINE_COMPUTE
+              value: "int8"
+            - name: HF_HOME
+              value: "/hf"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 60
+          volumeMounts:
+            - name: hf
+              mountPath: /hf
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              memory: 6Gi
+      volumes:
+        - name: hf
+          hostPath:
+            path: /hf
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: meetily-asr
+  namespace: meetily
+  labels:
+    app.kubernetes.io/name: meetily-asr
+    app.kubernetes.io/part-of: meetily
+spec:
+  selector:
+    app.kubernetes.io/name: meetily-asr
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

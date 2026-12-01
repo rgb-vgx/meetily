@@ -1,0 +1,105 @@
+# Deploy: model microservices + ArgoCD
+
+The meeting-note service runs as four containers. The web container keeps no
+models; every model call goes over HTTP/WebSocket to a dedicated service, so
+each one can scale, restart and be upgraded on its own.
+
+| Service | Image | Role | Calls |
+| --- | --- | --- | --- |
+| `meetily-web` | `meetily/web:dev` | WebSocket/HTTP server + browser UI, offline orchestration, summary | asr, diar, embed |
+| `meetily-asr` | `meetily/asr:dev` | faster-whisper large-v3 offline pass | `POST /v1/transcribe` |
+| `meetily-diar` | `meetily/diar:dev` | `nemo-speech serve`: realtime ASR + speaker tags, final diarization | `ws /v1/audio/transcriptions/realtime`, `POST /v1/audio/diarizations` |
+| `meetily-embed` | `meetily/embed:dev` | WeSpeaker ResNet34 speaker embeddings | `POST /embed` |
+
+The web service selects the microservice path through environment variables:
+
+```
+LIVE_DIAR_MODE=http
+LIVE_DIAR_HTTP_READY=1
+ASR_STREAM_URL=ws://meetily-diar:8080/v1/audio/transcriptions/realtime
+DIARIZATION_URL=http://meetily-diar:8080
+OFFLINE_ASR_URL=http://meetily-asr:8080
+EMBEDDING_URL=http://meetily-embed:8080
+```
+
+Empty `OFFLINE_ASR_URL`/`EMBEDDING_URL` falls back to the old local
+subprocesses, so `running.sh` on a workstation keeps working unchanged.
+
+## Build images
+
+```bash
+docker build -f deploy/docker/web.Dockerfile   -t meetily/web:dev .
+docker build -f deploy/docker/asr.Dockerfile   -t meetily/asr:dev .
+docker build -f deploy/docker/embed.Dockerfile -t meetily/embed:dev .
+docker build -f deploy/docker/diar.Dockerfile  -t meetily/diar:dev .
+```
+
+Models are **not** baked into the images:
+
+- `diar`: mounts `~/.local/share/nemo-speech` at `/opt/nemo-speech` and the
+  GGUF cache at `/models/nemo-cache`.
+- `asr`/`embed`: mount the HuggingFace cache at `/hf` (`HF_HOME=/hf`).
+
+The `diar` image ships a `libcuda.so.1` stub so CPU-only clusters can load the
+binary; on GPU nodes the NVIDIA container runtime mounts the real driver over
+that path.
+
+## CPU vs GPU
+
+- Default manifests are CPU-only (`DIAR_DEVICE=cpu`, `OFFLINE_COMPUTE=int8`)
+  so the whole stack runs on a laptop. Expect ~1x realtime on a modern CPU.
+- On a GPU node add `resources.limits: nvidia.com/gpu: 1`, set
+  `runtimeClassName: nvidia` (or the cluster's GPU class), and change
+  `DIAR_DEVICE=cuda`, `OFFLINE_DEVICE=cuda`, `OFFLINE_COMPUTE=float16`,
+  `EMBEDDING_DEVICE=cuda`.
+
+## Local cluster with ArgoCD (k3d)
+
+Everything below runs without root if your user is in the `docker` group.
+
+```bash
+# 1. cluster with the model directories mounted into the node
+k3d cluster create meetily \
+  --port "127.0.0.1:30443:30443@server:0" \
+  --volume "$HOME/.local/share/nemo-speech:/opt/nemo-speech@server:0" \
+  --volume "$HOME/.cache/nemo-speech:/models/nemo-cache@server:0" \
+  --volume "/mnt/data/cache/huggingface:/hf@server:0" \
+  --volume "/mnt/data/meetily-k8s-data:/data@server:0"
+
+# 2. make the locally built images visible to the cluster
+k3d image import meetily/web:dev meetily/asr:dev meetily/embed:dev \
+  meetily/diar:dev -c meetily
+
+# 3. ArgoCD + the meetily Application (syncs deploy/k8s from Git)
+./deploy/argocd/install.sh
+
+# 4. UI
+kubectl -n argocd port-forward svc/argocd-server 8090:443
+# https://localhost:8090  admin / password printed by install.sh
+
+# 5. meeting-note UI
+open http://localhost:30443/
+```
+
+Because ArgoCD reads the manifests from Git, commit and push `deploy/` before
+installing the Application. Images referenced as `:dev` are provided by
+`k3d image import`; for a real cluster push them to a registry and update the
+image names in `deploy/k8s/*.yaml`.
+
+## MSDD (offline >8-speaker pass)
+
+`msdd_diarize.py` needs NeMo 2.6 and a ~7 GB torch stack, so it is not part of
+the default deployment. It is still reachable by running the
+`speech-diarization-cascade` venv next to the cluster and pointing
+`MSDD_PYTHON`/`MSDD_SCRIPT` at it; with `REFINE_DIARIZER=auto` the web service
+instead uses the diar service's HTTP final diarization, which was the best
+non-MSDD option in the benchmarks.
+
+## Privacy
+
+- Models are mounted read-only; no model download happens on GPU nodes except
+  the first ASR/embedding start into `/hf`.
+- Audio and transcripts stay in the `/data` volume. The services log request
+  paths only, never audio or text.
+- Keep the cluster on a private network; the web UI ships with a token file
+  (`.token`) and can use TLS via `DIAR_TLS_CERT`/`DIAR_TLS_KEY`.

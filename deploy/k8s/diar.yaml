@@ -1,0 +1,86 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: meetily-diar
+  namespace: meetily
+  labels:
+    app.kubernetes.io/name: meetily-diar
+    app.kubernetes.io/part-of: meetily
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: meetily-diar
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: meetily-diar
+        app.kubernetes.io/part-of: meetily
+    spec:
+      containers:
+        - name: diar
+          image: meetily/diar:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DIAR_PORT
+              value: "8080"
+            - name: DIAR_DEVICE
+              value: "cpu"
+            - name: ASR_MODEL
+              value: "/models/nemo-cache/models/nvidia/nemotron-3.5-asr-streaming-0.6b/1c8deaecc64b91f034d73e08dd8b64625eb3395d/nemotron-3.5-asr-streaming-0.6b.q8_0.gguf"
+            - name: DIAR_MODEL
+              value: "/models/nemo-cache/models/nvidia/Nemotron-3-Diarization/f667ed73aee57d40cc39428eb768b4fd87a0a29e/Nemotron-3-Diarization.q8_0.gguf"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          volumeMounts:
+            - name: nemo-speech
+              mountPath: /opt/nemo-speech
+              readOnly: true
+            - name: nemo-cache
+              mountPath: /models/nemo-cache
+              readOnly: true
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              memory: 4Gi
+      volumes:
+        - name: nemo-speech
+          hostPath:
+            path: /opt/nemo-speech
+            type: Directory
+        - name: nemo-cache
+          hostPath:
+            path: /models/nemo-cache
+            type: Directory
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: meetily-diar
+  namespace: meetily
+  labels:
+    app.kubernetes.io/name: meetily-diar
+    app.kubernetes.io/part-of: meetily
+spec:
+  selector:
+    app.kubernetes.io/name: meetily-diar
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

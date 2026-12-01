@@ -12,6 +12,7 @@ tailnet, and this process only writes to the helpers' stdin.
 """
 
 import asyncio
+import base64
 import json
 import mimetypes
 import os
@@ -22,6 +23,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import wave
 from http import HTTPStatus
@@ -34,6 +36,7 @@ from websockets.exceptions import ConnectionClosed
 
 from audio_ring import AudioRing
 from embedding_client import EmbeddingClient
+from embedding_http import HttpEmbeddingClient
 from enrollment import EnrollmentStore
 from global_recluster import (
     ReclusterConfig,
@@ -354,6 +357,24 @@ OFFLINE_PYTHON = os.environ.get(
     str(Path.home() / ".local/share/meetily-fw-venv/bin/python"),
 )
 OFFLINE_SCRIPT = os.environ.get("OFFLINE_SCRIPT", str(ROOT / "offline_refine.py"))
+# Microservice mode: when these are set the service talks HTTP instead of
+# spawning local model processes. Empty values keep the local stdio path.
+OFFLINE_ASR_URL = os.environ.get("OFFLINE_ASR_URL", "").strip()
+EMBEDDING_URL = os.environ.get("EMBEDDING_URL", "").strip()
+EMBEDDING_API_KEY = os.environ.get("EMBEDDING_API_KEY", "").strip()
+
+
+def make_embedding_client():
+    """HTTP embedding service when configured, else the local sidecar."""
+    if EMBEDDING_URL:
+        return HttpEmbeddingClient(EMBEDDING_URL, EMBEDDING_API_KEY)
+    return EmbeddingClient(
+        SPEAKER_PYTHON,
+        SPEAKER_HELPER,
+        SPEAKER_MODEL,
+        SPEAKER_DEVICE,
+        SPEAKER_BACKEND,
+    )
 # P1.15/P1.16: optional offline denoise before the final ASR pass only.
 # Diarization and embeddings always use the original audio. ffmpeg's afftdn is
 # a spectral denoiser; nr is the noise-reduction amount in dB (the alpha knob),
@@ -1129,6 +1150,50 @@ def _should_use_msdd(expected_speakers, duration_s: float) -> bool:
     return duration_s >= MSDD_AUTO_MIN_SECONDS
 
 
+def _http_offline_asr(
+    wav_path: str,
+    language: str,
+    prompt: str,
+    hotwords: str,
+    timeout: float,
+) -> dict:
+    """Run the offline ASR pass through the standalone whisper service."""
+    if not OFFLINE_ASR_URL:
+        raise RuntimeError("OFFLINE_ASR_URL chưa cấu hình")
+    with open(wav_path, "rb") as handle:
+        audio = handle.read()
+    query = urllib.parse.urlencode({"language": language})
+    headers = {
+        "Content-Type": "audio/wav",
+        "Accept": "application/json",
+    }
+    if prompt:
+        headers["X-Prompt-B64"] = base64.b64encode(
+            prompt.encode("utf-8")
+        ).decode("ascii")
+    if hotwords:
+        headers["X-Hotwords-B64"] = base64.b64encode(
+            hotwords.encode("utf-8")
+        ).decode("ascii")
+    request = urllib.request.Request(
+        OFFLINE_ASR_URL.rstrip("/") + "/v1/transcribe?" + query,
+        data=audio,
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")[:400]
+        raise RuntimeError(f"HTTP ASR {error.code}: {detail}") from error
+    except Exception as error:  # noqa: BLE001 - surface to refine status
+        raise RuntimeError(f"HTTP ASR failed: {error}") from error
+    if not isinstance(payload.get("entries"), list):
+        raise RuntimeError("HTTP ASR returned no entries")
+    return payload
+
+
 def _parse_rttm_segments(text: str) -> list[dict]:
     """Convert RTTM lines to time-ordered segments with integer 1-based ids."""
     raw = []
@@ -1506,7 +1571,9 @@ async def refine_session(
     """Run a slower offline ASR pass on the recorded audio."""
     if not OFFLINE_REFINE or audio_path is None or not Path(audio_path).is_file():
         return
-    if not Path(OFFLINE_PYTHON).is_file() or not Path(OFFLINE_SCRIPT).is_file():
+    if not OFFLINE_ASR_URL and (
+        not Path(OFFLINE_PYTHON).is_file() or not Path(OFFLINE_SCRIPT).is_file()
+    ):
         await send(
             ws,
             {
@@ -1591,78 +1658,104 @@ async def refine_session(
                  "message": f"{len(hotwords.split())} hotwords"},
             )
 
-    proc = await asyncio.create_subprocess_exec(
-        OFFLINE_PYTHON,
-        OFFLINE_SCRIPT,
-        "--audio",
-        str(asr_audio_path),
-        "--language",
-        language,
-        "--model",
-        OFFLINE_MODEL,
-        "--device",
-        OFFLINE_DEVICE,
-        "--compute",
-        OFFLINE_COMPUTE,
-        "--prompt",
-        prompt or "",
-        "--hotwords",
-        hotwords,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    entries = []
+    entries: list[dict] = []
     done = None
     error = None
-
-    async def consume():
-        nonlocal done, error
-        assert proc.stdout is not None
-        async for raw in proc.stdout:
-            line = raw.decode("utf-8", "replace").strip()
-            if not line:
-                continue
-            try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            message_type = message.get("type")
-            if message_type == "asr":
-                entries.append(
-                    {
-                        "id": message.get("id"),
-                        "start": float(message.get("start", 0.0)),
-                        "end": float(message.get("end", 0.0)),
-                        "text": message.get("text", ""),
-                        "words": message.get("words") or [],
-                        "avg_logprob": message.get("avg_logprob"),
-                        "no_speech_prob": message.get("no_speech_prob"),
-                        "compression_ratio": message.get("compression_ratio"),
-                        "word_confidence": message.get("word_confidence"),
-                        "low_confidence": bool(message.get("low_confidence")),
-                    }
-                )
-            elif message_type == "done":
-                done = message
-            elif message_type == "error":
-                error = message.get("message", "offline refine failed")
-        await proc.wait()
-
-    stderr_task = asyncio.create_task(drain_stderr(proc, "offline"))
-    try:
-        await asyncio.wait_for(consume(), timeout=offline_timeout)
-    except asyncio.TimeoutError:
-        error = f"offline refine timeout ({offline_timeout}s)"
-        proc.terminate()
+    if OFFLINE_ASR_URL:
+        await send(
+            ws,
+            {"type": "status", "stage": "refining", "component": "offline",
+             "message": "offline ASR service"},
+        )
         try:
-            await asyncio.wait_for(proc.wait(), timeout=5)
+            payload = await asyncio.to_thread(
+                _http_offline_asr,
+                str(asr_audio_path),
+                language,
+                prompt or "",
+                hotwords,
+                float(offline_timeout),
+            )
+            entries = payload.get("entries") or []
+            done = {
+                "segments": len(entries),
+                "elapsed_s": payload.get("elapsed_s"),
+            }
+        except Exception as exc:  # noqa: BLE001 - fall back to live diarization
+            error = f"offline ASR service failed: {exc}"
+    else:
+        proc = await asyncio.create_subprocess_exec(
+            OFFLINE_PYTHON,
+            OFFLINE_SCRIPT,
+            "--audio",
+            str(asr_audio_path),
+            "--language",
+            language,
+            "--model",
+            OFFLINE_MODEL,
+            "--device",
+            OFFLINE_DEVICE,
+            "--compute",
+            OFFLINE_COMPUTE,
+            "--prompt",
+            prompt or "",
+            "--hotwords",
+            hotwords,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        entries = []
+        done = None
+        error = None
+
+        async def consume():
+            nonlocal done, error
+            assert proc.stdout is not None
+            async for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                try:
+                    message = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                message_type = message.get("type")
+                if message_type == "asr":
+                    entries.append(
+                        {
+                            "id": message.get("id"),
+                            "start": float(message.get("start", 0.0)),
+                            "end": float(message.get("end", 0.0)),
+                            "text": message.get("text", ""),
+                            "words": message.get("words") or [],
+                            "avg_logprob": message.get("avg_logprob"),
+                            "no_speech_prob": message.get("no_speech_prob"),
+                            "compression_ratio": message.get("compression_ratio"),
+                            "word_confidence": message.get("word_confidence"),
+                            "low_confidence": bool(message.get("low_confidence")),
+                        }
+                    )
+                elif message_type == "done":
+                    done = message
+                elif message_type == "error":
+                    error = message.get("message", "offline refine failed")
+            await proc.wait()
+
+        stderr_task = asyncio.create_task(drain_stderr(proc, "offline"))
+        try:
+            await asyncio.wait_for(consume(), timeout=offline_timeout)
         except asyncio.TimeoutError:
-            proc.kill()
-    finally:
-        stderr_task.cancel()
-        if denoised_path is not None:
-            shutil.rmtree(denoised_path.parent, ignore_errors=True)
+            error = f"offline refine timeout ({offline_timeout}s)"
+            proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=5)
+            except asyncio.TimeoutError:
+                proc.kill()
+        finally:
+            stderr_task.cancel()
+    if denoised_path is not None:
+        shutil.rmtree(denoised_path.parent, ignore_errors=True)
 
     if error or not entries:
         await send(
@@ -2024,13 +2117,7 @@ async def enroll_handler(ws):
     async def ensure_client():
         nonlocal client
         if client is None:
-            client = EmbeddingClient(
-                SPEAKER_PYTHON,
-                SPEAKER_HELPER,
-                SPEAKER_MODEL,
-                SPEAKER_DEVICE,
-                SPEAKER_BACKEND,
-            )
+            client = make_embedding_client()
             if not await client.start():
                 client = None
                 await send(
@@ -2923,13 +3010,7 @@ async def handler(ws, path=None):
             )
 
         if SPEAKER_LINKER:
-            embed_client = EmbeddingClient(
-                SPEAKER_PYTHON,
-                SPEAKER_HELPER,
-                SPEAKER_MODEL,
-                SPEAKER_DEVICE,
-                SPEAKER_BACKEND,
-            )
+            embed_client = make_embedding_client()
             if await embed_client.start():
                 linker = SpeakerLinker(embed_client.embed)
             else:
