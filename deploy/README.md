@@ -100,6 +100,31 @@ Images referenced as `:dev` are provided by `k3d image import`; for a real
 cluster push them to a registry and update the image names in
 `deploy/k8s/*.yaml`.
 
+## Public access via Cloudflare Tunnel
+
+The cluster is reachable on two hostnames through a dedicated tunnel (the
+existing `hnspl-local` tunnel is untouched):
+
+| Hostname | Target |
+| --- | --- |
+| `argocd.thuyetmt.io.vn` | `kubectl -n argocd port-forward svc/argocd-server 8090:80` |
+| `meetily.thuyetmt.io.vn` | k3d NodePort `127.0.0.1:30443` (web UI) |
+
+```bash
+cloudflared tunnel create meetily-k8s
+cloudflared tunnel route dns --overwrite-dns meetily-k8s argocd.thuyetmt.io.vn
+cloudflared tunnel route dns --overwrite-dns meetily-k8s meetily.thuyetmt.io.vn
+cp deploy/tunnel/meetily-k8s.yml.example ~/.cloudflared/meetily-k8s.yml
+# edit the tunnel id / credentials path, then:
+systemctl --user enable --now cloudflared-meetily.service
+```
+
+The tunnel runs as a systemd **user** service
+(`~/.config/systemd/user/cloudflared-meetily.service`), so it needs no root;
+`loginctl enable-linger` keeps it alive across reboots. ArgoCD's admin password
+was rotated after the tunnel went live; put Cloudflare Access in front of
+`argocd.thuyetmt.io.vn` if it should not be reachable from the whole internet.
+
 ## MSDD (offline >8-speaker pass)
 
 `msdd_diarize.py` needs NeMo 2.6 and a ~7 GB torch stack, so it is not part of

@@ -1,0 +1,16 @@
+# Cloudflare Tunnel for the k3d meetily cluster.
+# Copy to ~/.cloudflared/meetily-k8s.yml, replace the tunnel id and the
+# credentials path with the values from `cloudflared tunnel create`.
+tunnel: <TUNNEL_ID>
+credentials-file: /home/<user>/.cloudflared/<TUNNEL_ID>.json
+
+ingress:
+  - hostname: argocd.thuyetmt.io.vn
+    service: http://localhost:8090        # kubectl port-forward svc/argocd-server 8090:80
+    originRequest:
+      httpHostHeader: localhost
+  - hostname: meetily.thuyetmt.io.vn
+    service: http://localhost:30443       # k3d NodePort of meetily-web
+    originRequest:
+      httpHostHeader: localhost
+  - service: http_status:404
