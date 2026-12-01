@@ -7,7 +7,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-RUN pip install --no-cache-dir "numpy>=1.26" "websockets>=12"
+# websockets 10.4 is the API server.py is written against (the 14+
+# ServerConnection process_request signature breaks it).
+RUN pip install --no-cache-dir "numpy>=1.26" "websockets==10.4"
 
 COPY tools/diar-web /app/tools/diar-web
 COPY deploy/services /app/deploy/services
