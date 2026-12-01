@@ -24,8 +24,8 @@ kubectl -n argocd patch configmap argocd-cmd-params-cm --type merge \
   -p '{"data":{"server.insecure":"true"}}'
 kubectl -n argocd rollout restart deployment/argocd-server >/dev/null
 
-echo "[argocd] registering the meetily application"
-kubectl apply -f "$HERE/application.yaml"
+echo "[argocd] registering one Application per service"
+kubectl apply -f "$HERE/applications/"
 
 PASSWORD="$(kubectl -n argocd get secret argocd-initial-admin-secret \
   -o jsonpath='{.data.password}' | base64 -d)"

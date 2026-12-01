@@ -1,7 +1,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: meetily
+  name: meetily-embed
   namespace: argocd
   finalizers:
     - resources-finalizer.argocd.argoproj.io
@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: https://github.com/rgb-vgx/meetily.git
     targetRevision: service-only
-    path: deploy/k8s
+    path: deploy/k8s/apps/embed
   destination:
     server: https://kubernetes.default.svc
     namespace: meetily
