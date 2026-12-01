@@ -22,7 +22,8 @@
     "AUTO_SUMMARY_AFTER_STOP": "0",
     "RECORD_AUDIO": "1",
     "ENROLLMENTS_FILE": "/data/enrollments.json",
-    "GLOSSARY_FILE": "/data/glossary.json"
+    "GLOSSARY_FILE": "/data/glossary.json",
+    "ASR_DRAFT_INTERVAL_SECONDS": "2"
   },
   "asr": {
     "ASR_PORT": "8080",

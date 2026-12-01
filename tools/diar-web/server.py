@@ -244,7 +244,7 @@ NEMO_FINAL_TIMEOUT = int(os.environ.get("NEMO_FINAL_TIMEOUT", "1800"))
 # relabels older utterances when it disagrees with the streaming diarization.
 PYANNOTE_LIVE = os.environ.get("PYANNOTE_LIVE", "0").lower() not in ("0", "false", "no")
 # Draft chunks are emitted at most this often instead of streaming every delta.
-ASR_DRAFT_INTERVAL_S = float(os.environ.get("ASR_DRAFT_INTERVAL_SECONDS", "8"))
+ASR_DRAFT_INTERVAL_S = float(os.environ.get("ASR_DRAFT_INTERVAL_SECONDS", "2"))
 PYANNOTE_LIVE_SCRIPT = str(ROOT / "pyannote_live.py")
 PYANNOTE_LIVE_WINDOW_S = float(os.environ.get("PYANNOTE_LIVE_WINDOW_SECONDS", "40"))
 PYANNOTE_LIVE_INTERVAL_S = float(os.environ.get("PYANNOTE_LIVE_INTERVAL_SECONDS", "10"))
@@ -2765,7 +2765,11 @@ async def relay_streaming_asr(
                 now = time.time()
                 # Throttle by audio time, not wall time: uploads stream faster
                 # than realtime and would otherwise produce a single burst.
-                if state["audio_s"] - state["sent_at_s"] >= ASR_DRAFT_INTERVAL_S:
+                first_draft = state["sent_at_s"] <= 0.0 and len(state["text"]) >= 20
+                if (
+                    state["audio_s"] - state["sent_at_s"] >= ASR_DRAFT_INTERVAL_S
+                    or first_draft
+                ):
                     state["sent_at_s"] = state["audio_s"]
                     print(f"[stream_asr] draft id={state['id']} audio={state['audio_s']:.1f}s "
                           f"chars={len(state['text'])}", flush=True)
