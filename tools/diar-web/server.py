@@ -255,6 +255,9 @@ ASR_ENDPOINT_MIN_SPEECH_S = float(os.environ.get("ASR_ENDPOINT_MIN_SPEECH_SECOND
 ASR_ENDPOINT_MIN_GAP_S = float(os.environ.get("ASR_ENDPOINT_MIN_GAP_SECONDS", "1.0"))
 ASR_ENDPOINT_RMS = float(os.environ.get("ASR_ENDPOINT_RMS", "0.01"))
 PYANNOTE_LIVE_SCRIPT = str(ROOT / "pyannote_live.py")
+# Optional pyannote microservice (POST /diarize); used by both the live shadow
+# pass and the final re-diarization when set.
+PYANNOTE_URL = (os.environ.get("PYANNOTE_URL") or "").strip().rstrip("/")
 PYANNOTE_LIVE_WINDOW_S = float(os.environ.get("PYANNOTE_LIVE_WINDOW_SECONDS", "40"))
 PYANNOTE_LIVE_INTERVAL_S = float(os.environ.get("PYANNOTE_LIVE_INTERVAL_SECONDS", "10"))
 PYANNOTE_LIVE_MIN_AGE_S = float(os.environ.get("PYANNOTE_LIVE_MIN_AGE_SECONDS", "15"))
@@ -1347,6 +1350,49 @@ def _msdd_diarize_wav(
     return output
 
 
+def _pyannote_http_diarize(wav_path: str, num_speakers=None) -> list[dict]:
+    """POST the recording to the pyannote service and return its segments."""
+    if not PYANNOTE_URL:
+        raise RuntimeError("PYANNOTE_URL not configured")
+    with wave.open(wav_path, "rb") as handle:
+        if handle.getnchannels() != 1 or handle.getframerate() != 16000:
+            raise RuntimeError("pyannote service needs 16 kHz mono audio")
+        raw = handle.readframes(handle.getnframes())
+    samples = np.frombuffer(raw, dtype="<i2").astype("<f4") / 32768.0
+    headers = {"Content-Type": "application/octet-stream", "X-Sample-Rate": "16000"}
+    if num_speakers:
+        headers["X-Num-Speakers"] = str(int(num_speakers))
+    request = urllib.request.Request(
+        f"{PYANNOTE_URL}/diarize", data=samples.tobytes(), headers=headers, method="POST"
+    )
+    with urllib.request.urlopen(request, timeout=DIARIZE_MODEL_TIMEOUT_S) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    return payload.get("segments") or []
+
+
+def _pyannote_http_diarize_window(wav_path: str, offset: float, num_speakers=None):
+    with wave.open(wav_path, "rb") as handle:
+        raw = handle.readframes(handle.getnframes())
+    samples = np.frombuffer(raw, dtype="<i2").astype("<f4") / 32768.0
+    headers = {
+        "Content-Type": "application/octet-stream",
+        "X-Sample-Rate": "16000",
+        "X-Offset": f"{float(offset):.3f}",
+    }
+    if num_speakers:
+        headers["X-Num-Speakers"] = str(int(num_speakers))
+    request = urllib.request.Request(
+        f"{PYANNOTE_URL}/diarize", data=samples.tobytes(), headers=headers, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except Exception as error:  # noqa: BLE001 - live correction is best effort
+        print(f"[pyannote-live] service failed: {error}", flush=True)
+        return None
+    return payload.get("segments")
+
+
 def _pyannote_diarize_wav(wav_path: str, num_speakers=None) -> list[dict]:
     """Run pyannote on a 16 kHz WAV and return merged speaker segments."""
     cmd = [SPEAKER_PYTHON, PYANNOTE_DIARIZATION_SCRIPT, "--audio", wav_path]
@@ -1458,6 +1504,8 @@ class PyannoteLiveWorker:
         self._last_id = 0
 
     async def start(self) -> bool:
+        if PYANNOTE_URL:
+            return True
         if not Path(self.python).is_file() or not Path(self.script).is_file():
             return False
         self.proc = await asyncio.create_subprocess_exec(
@@ -1474,6 +1522,10 @@ class PyannoteLiveWorker:
         return b"ready" in line
 
     async def segment(self, wav_path: str, offset: float, num_speakers=None):
+        if PYANNOTE_URL:
+            return await asyncio.to_thread(
+                _pyannote_http_diarize_window, wav_path, offset, num_speakers
+            )
         if self.proc is None or self.proc.stdin is None or self.proc.stdout is None:
             return None
         self._last_id += 1
@@ -1943,18 +1995,28 @@ async def refine_session(
     if (
         not used_second_pass
         and REFINE_DIARIZER in ("auto", "pyannote")
-        and Path(SPEAKER_PYTHON).is_file()
-        and Path(PYANNOTE_DIARIZATION_SCRIPT).is_file()
+        and (
+            PYANNOTE_URL
+            or (
+                Path(SPEAKER_PYTHON).is_file()
+                and Path(PYANNOTE_DIARIZATION_SCRIPT).is_file()
+            )
+        )
     ):
         await send(
             ws,
             {"type": "status", "stage": "refining", "component": "rediarize",
-             "message": "re-diarizing with pyannote"},
+             "message": "re-diarizing with pyannote" + (" service" if PYANNOTE_URL else "")},
         )
         try:
-            second_pass = await asyncio.to_thread(
-                _pyannote_diarize_wav, str(audio_path), expected_speakers
-            )
+            if PYANNOTE_URL:
+                second_pass = await asyncio.to_thread(
+                    _pyannote_http_diarize, str(audio_path), expected_speakers
+                )
+            else:
+                second_pass = await asyncio.to_thread(
+                    _pyannote_diarize_wav, str(audio_path), expected_speakers
+                )
             if second_pass:
                 diar_for_merge = second_pass
                 state["diar"] = second_pass

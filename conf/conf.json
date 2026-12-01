@@ -14,12 +14,12 @@
     "OFFLINE_REFINE": "1",
     "OFFLINE_ASR_URL": "http://meetily-asr:8080",
     "EMBEDDING_URL": "http://meetily-embed:8080",
-    "REFINE_DIARIZER": "auto",
+    "REFINE_DIARIZER": "pyannote",
     "SPEAKER_LINKER": "1",
     "GLOBAL_RECLUSTER": "1",
     "RECLUSTER_MODE": "auto",
-    "LLM_NAMING": "0",
-    "AUTO_SUMMARY_AFTER_STOP": "0",
+    "LLM_NAMING": "1",
+    "AUTO_SUMMARY_AFTER_STOP": "1",
     "RECORD_AUDIO": "1",
     "ENROLLMENTS_FILE": "/data/enrollments.json",
     "GLOSSARY_FILE": "/data/glossary.json",
@@ -27,7 +27,9 @@
     "ASR_ENDPOINT_SILENCE_SECONDS": "0.6",
     "ASR_ENDPOINT_MIN_SPEECH_SECONDS": "1.0",
     "ASR_ENDPOINT_MIN_GAP_SECONDS": "1.0",
-    "ASR_ENDPOINT_RMS": "0.01"
+    "ASR_ENDPOINT_RMS": "0.01",
+    "PYANNOTE_URL": "http://meetily-pyannote:8080",
+    "PYANNOTE_LIVE": "1"
   },
   "asr": {
     "ASR_PORT": "8080",
