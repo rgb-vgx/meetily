@@ -3261,7 +3261,14 @@ async def main():
         ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ssl_context.load_cert_chain(TLS_CERT, TLS_KEY)
 
-    missing = [path for path in (DIAR_BIN, WHISPER_BIN, DIAR_MODEL, WHISPER_MODEL) if not Path(path).exists()]
+    # Microservice mode does not need the local binaries/models, so only warn
+    # about files the configured path actually uses.
+    required = []
+    if not OFFLINE_ASR_URL and not ASR_STREAM_URL:
+        required += [WHISPER_BIN, WHISPER_MODEL]
+    if not (LIVE_DIAR_MODE == "http" and DIARIZATION_URL):
+        required += [DIAR_BIN, DIAR_MODEL]
+    missing = [path for path in required if not Path(path).exists()]
     if missing:
         print("missing required files:")
         for path in missing:
