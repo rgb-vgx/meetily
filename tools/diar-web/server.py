@@ -2265,7 +2265,20 @@ def _run_script_diarizer(model_id: str, python: str, script: str, wav_path: str)
 def run_diarization_file(f32_path: str, duration_s: float, model: str = "nemotron") -> dict:
     """Diarize a raw f32 file on disk; no duration limit, memory stays flat."""
     segments = None
-    if model == "nemotron":
+    if model == "nemotron" and DIARIZATION_URL and not Path(DIAR_BIN).exists():
+        # Microservice mode: the web container has no local diar helper, so
+        # the Diarization check page uses the diar service instead.
+        wav_path = _f32_to_wav(f32_path)
+        try:
+            timeout = max(600.0, float(duration_s) * 1.5 + 300.0)
+            print(f"[diarize] http final diarization {duration_s:.1f}s", flush=True)
+            segments = _http_diarize_wav(wav_path, DIARIZATION_MODE, timeout)
+        finally:
+            try:
+                os.unlink(wav_path)
+            except OSError:
+                pass
+    elif model == "nemotron":
         env = dict(os.environ)
         if DIAR_LD_LIBRARY_PATH:
             env["LD_LIBRARY_PATH"] = DIAR_LD_LIBRARY_PATH
@@ -2932,7 +2945,8 @@ async def handler(ws, path=None):
             try:
                 RECORD_DIR.mkdir(parents=True, exist_ok=True)
                 recording_path = RECORD_DIR / (
-                    f"session-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.wav"
+                    f"session-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+                    f"-{os.urandom(2).hex()}.wav"
                 )
                 recorder = WavRecorder(recording_path)
                 print(f"[session] recording {recording_path}", flush=True)
