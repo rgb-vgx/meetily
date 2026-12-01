@@ -16,6 +16,7 @@ import base64
 import json
 import mimetypes
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -817,8 +818,24 @@ def _speaker_for_span(start: float, end: float, diar: list[dict]):
     return _speaker_span(start, end, diar)[0]
 
 
+_UNKNOWN_TOKEN = re.compile(
+    r"(?:<\s*unk\s*>|\[\s*unk\s*\]|\u2039\s*unk\s*\u203a|\u2047)", re.IGNORECASE
+)
+
+
+def _strip_unknown(text: str) -> str:
+    """Drop the ASR unknown token; it is an artefact, not meeting content."""
+    if not text:
+        return text
+    return " ".join(_UNKNOWN_TOKEN.sub(" ", text).split())
+
+
 def _join_words(words: list[dict]) -> str:
-    raw = [str(word.get("word", "")) for word in words]
+    raw = [
+        str(word.get("word", ""))
+        for word in words
+        if not _UNKNOWN_TOKEN.search(str(word.get("word", "")))
+    ]
     if any(text[:1].isspace() for text in raw):
         return "".join(raw).strip()
     return " ".join(text.strip() for text in raw).strip()
@@ -993,10 +1010,15 @@ def merge_speakers(state: dict) -> dict:
                 continue
         combined.append(entry)
 
+    cleaned: list[dict] = []
     for entry in combined:
-        entry["text"] = GLOSSARY.apply(entry.get("text", ""))
+        text = GLOSSARY.apply(_strip_unknown(entry.get("text", "")))
+        if not text:
+            continue
+        entry["text"] = text
+        cleaned.append(entry)
 
-    return {"type": "snapshot", "diar": state["diar"], "asr": combined}
+    return {"type": "snapshot", "diar": state["diar"], "asr": cleaned}
 
 
 async def pump_audio(proc, queue):
@@ -2821,7 +2843,7 @@ async def relay_streaming_asr(
                         if dirty is not None:
                             dirty.set()
             elif kind.endswith("completed"):
-                text = (event.get("transcript") or state["text"]).strip()
+                text = _strip_unknown((event.get("transcript") or state["text"]).strip())
                 offset = (
                     state["pending_offsets"].pop(0)
                     if state["pending_offsets"]

@@ -17,6 +17,7 @@ sys.path.insert(0, str(WEB))
 from audio_ring import AudioRing  # noqa: E402
 from server import (  # noqa: E402
     _apply_pyannote_correction,
+    _strip_unknown,
     _f32_to_wav,
     _transcript_text,
     build_session_prompt,
@@ -307,6 +308,15 @@ class DiarizeFileTests(unittest.TestCase):
         finally:
             os.unlink(f32_path)
             os.unlink(wav_path)
+
+
+class UnknownTokenTests(unittest.TestCase):
+    def test_strips_unknown_tokens(self):
+        self.assertEqual(_strip_unknown("Chào <unk> mọi người [UNK] nhé"), "Chào mọi người nhé")
+        self.assertEqual(_strip_unknown("<unk>"), "")
+
+    def test_keeps_normal_text(self):
+        self.assertEqual(_strip_unknown("Dự án K2 đúng hạn."), "Dự án K2 đúng hạn.")
 
 
 class PyannoteCorrectionTests(unittest.TestCase):
