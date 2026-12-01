@@ -2781,6 +2781,28 @@ async def relay_streaming_asr(
                             "final": False,
                         },
                     )
+                    # Keep the main transcript in sync while the utterance is
+                    # still open: upsert one provisional entry per stream id.
+                    if session_state is not None and state["text"].strip():
+                        provisional_id = f"draft-{state['id']}"
+                        provisional = {
+                            "id": provisional_id,
+                            "start": round(max(0.0, state["start"]), 2),
+                            "end": round(max(state["start"] + 0.1, state["audio_s"]), 2),
+                            "text": state["text"].strip(),
+                            "words": [],
+                            "low_confidence": False,
+                            "streaming": True,
+                        }
+                        entries = session_state.setdefault("asr", [])
+                        for index, existing in enumerate(entries):
+                            if existing.get("id") == provisional_id:
+                                entries[index] = provisional
+                                break
+                        else:
+                            entries.append(provisional)
+                        if dirty is not None:
+                            dirty.set()
             elif kind.endswith("completed"):
                 text = (event.get("transcript") or state["text"]).strip()
                 state["text"] = ""
@@ -2793,6 +2815,11 @@ async def relay_streaming_asr(
                 # transcript pane) show text while recording. The offline
                 # refine replaces these entries after stop.
                 if session_state is not None and text:
+                    entries = session_state.setdefault("asr", [])
+                    entries[:] = [
+                        entry for entry in entries
+                        if entry.get("id") != f"draft-{state['id']}"
+                    ]
                     words = event.get("words") or []
                     starts = [float(w.get("start", 0.0)) for w in words if w.get("start") is not None]
                     ends = [float(w.get("end", 0.0)) for w in words if w.get("end") is not None]

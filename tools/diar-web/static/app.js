@@ -174,7 +174,10 @@ function renderEntries(container, entries, emptyText) {
     who.className = 'who';
     const badge = document.createElement('span');
     badge.className = 'badge';
-    badge.textContent = speakerLabel(entry.speaker, entry.speaker_name);
+    badge.textContent =
+      entry.streaming && entry.speaker == null
+        ? 'Đang nghe…'
+        : speakerLabel(entry.speaker, entry.speaker_name);
     if (entry.speaker) badge.style.color = colorFor(entry.speaker);
     if (entry.speaker_name_score != null) {
       badge.title = `Khớp giọng đã đăng ký · điểm ${entry.speaker_name_score}`;
