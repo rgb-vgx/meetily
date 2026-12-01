@@ -11,10 +11,13 @@ WEB = Path(__file__).resolve().parent
 sys.path.insert(0, str(WEB))
 
 from llm_enrich import (  # noqa: E402
+    build_hotword_messages,
     build_naming_messages,
     normalize,
+    parse_hotword_response,
     parse_naming_response,
     speaker_profiles,
+    validate_hotwords,
     validate_names,
 )
 
@@ -95,6 +98,38 @@ class ValidationTests(unittest.TestCase):
 
     def test_normalize_removes_vietnamese_diacritics(self):
         self.assertEqual(normalize("  Nguyễn  Đức-Thuyết "), "nguyen duc thuyet")
+
+
+class HotwordTests(unittest.TestCase):
+    CONTEXT = (
+        "Cuộc họp về Meetily và Nemotron. Dự án dùng Kafka và Elasticsearch, "
+        "triển khai trên Kubernetes."
+    )
+
+    def test_messages_carry_the_context(self):
+        messages = build_hotword_messages("Meetily", "Nemotron chạy trên GPU.")
+        joined = " ".join(message["content"] for message in messages)
+        self.assertIn("Meetily", joined)
+        self.assertIn("Nemotron", joined)
+
+    def test_parse_accepts_fenced_json(self):
+        raw = '```json\n{"hotwords": ["Meetily", "Nemotron"]}\n```'
+        self.assertEqual(parse_hotword_response(raw), ["Meetily", "Nemotron"])
+        self.assertEqual(parse_hotword_response("not json"), [])
+
+    def test_validation_keeps_only_terms_present_in_the_source(self):
+        proposed = ["Meetily", "Nemotron", "Kafka", "OpenSearch", "mít tinh nốt"]
+        kept = validate_hotwords(proposed, self.CONTEXT, "", limit=10)
+        self.assertEqual(kept, ["Meetily", "Nemotron", "Kafka"])
+
+    def test_validation_dedupes_and_respects_the_limit(self):
+        proposed = ["Meetily", "meetily", "Nemotron", "Kafka", "Elasticsearch"]
+        kept = validate_hotwords(proposed, self.CONTEXT, "", limit=2)
+        self.assertEqual(kept, ["Meetily", "Nemotron"])
+
+    def test_validation_rejects_very_long_phrases(self):
+        context = "một hai ba bốn năm sáu bảy tám"
+        self.assertEqual(validate_hotwords(["một hai ba bốn năm"], context, ""), [])
 
 
 if __name__ == "__main__":

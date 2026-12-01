@@ -75,4 +75,10 @@ Không nên đổi model ngay; nên sửa correctness của live/final identity 
 - P1.17: VietASR-68M gốc chỉ có checkpoint icefall; dùng bản export sherpa-onnx
   86M (Apache-2.0). Stress10: WER 34,1 % vs large-v3 18,1 %, RTF 0,014 CPU. Không
   thay backend.
-- Còn lại: P1.15/P1.16 (denoise/dereverb), P1.18 (hotword), P1.11.
+- P1.15/P1.16: thêm `OFFLINE_DENOISE=afftdn` (chỉ offline ASR) + sweep `nr`.
+  Kết quả trên `vi_4spk_noisy_90` (large-v3): gốc 33,6 %, nr=6 34,4 %, nr=12
+  35,9 %, nr=18 33,6 % — không cải thiện, giữ tắt mặc định.
+- P1.18: `OFFLINE_HOTWORDS`/`LLM_HOTWORDS` chọn term bằng LLM nhưng bắt buộc
+  xuất hiện nguyên văn trong ngữ cảnh; vẫn mặc định tắt vì đã đo được hiện tượng
+  Whisper echo danh sách hotword.
+- Còn lại: P1.11 (ASR không tự quyết vùng speech).

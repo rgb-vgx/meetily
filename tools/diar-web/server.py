@@ -15,9 +15,11 @@ import asyncio
 import json
 import mimetypes
 import os
+import shutil
 import ssl
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -352,6 +354,16 @@ OFFLINE_PYTHON = os.environ.get(
     str(Path.home() / ".local/share/meetily-fw-venv/bin/python"),
 )
 OFFLINE_SCRIPT = os.environ.get("OFFLINE_SCRIPT", str(ROOT / "offline_refine.py"))
+# P1.15/P1.16: optional offline denoise before the final ASR pass only.
+# Diarization and embeddings always use the original audio. ffmpeg's afftdn is
+# a spectral denoiser; nr is the noise-reduction amount in dB (the alpha knob),
+# nf the noise floor in dB. Off by default: the research shows enhancement can
+# raise Whisper WER, so it must be calibrated per domain.
+OFFLINE_DENOISE = os.environ.get("OFFLINE_DENOISE", "").strip().lower()
+if OFFLINE_DENOISE not in ("", "afftdn"):
+    OFFLINE_DENOISE = ""
+OFFLINE_DENOISE_NR = float(os.environ.get("OFFLINE_DENOISE_NR", "12"))
+OFFLINE_DENOISE_NF = float(os.environ.get("OFFLINE_DENOISE_NF", "-25"))
 OFFLINE_MODEL = os.environ.get("OFFLINE_MODEL", "Systran/faster-whisper-large-v3")
 OFFLINE_DEVICE = os.environ.get("OFFLINE_DEVICE", "cuda")
 OFFLINE_COMPUTE = os.environ.get("OFFLINE_COMPUTE", "float16")
@@ -390,6 +402,20 @@ def build_session_prompt(context: str) -> str:
 def session_hotwords() -> str:
     """Kept for callers that explicitly opt into hotwords; empty by default."""
     return os.environ.get("FW_HOTWORDS", "").strip()
+# P1.18: optional decoder biasing for the offline ASR pass. Off by default:
+# earlier measurements showed faster-whisper echoing a hotword list instead of
+# transcribing, so this stays an opt-in experiment with evidence validation.
+OFFLINE_HOTWORDS = os.environ.get("OFFLINE_HOTWORDS", "0").lower() not in (
+    "0",
+    "false",
+    "no",
+)
+LLM_HOTWORDS = os.environ.get("LLM_HOTWORDS", "0").lower() not in (
+    "0",
+    "false",
+    "no",
+)
+OFFLINE_HOTWORDS_MAX = int(os.environ.get("OFFLINE_HOTWORDS_MAX", "15"))
 AUTO_SUMMARY_AFTER_STOP = os.environ.get("AUTO_SUMMARY_AFTER_STOP", "1").lower() not in (
     "0",
     "false",
@@ -1394,6 +1420,39 @@ async def pyannote_live_loop(state, audio, dirty, stopped):
         await worker.close()
 
 
+async def _offline_hotwords(session_context: str) -> str:
+    """Glossary terms plus LLM-selected, evidence-validated session terms."""
+    terms: list[str] = list(GLOSSARY.terms)
+    if LLM_HOTWORDS and session_context.strip():
+        messages = llm_enrich.build_hotword_messages(
+            session_context, session_context, OFFLINE_HOTWORDS_MAX
+        )
+        try:
+            raw = await asyncio.to_thread(_chat, messages, 0.0, 400)
+        except Exception as error:  # noqa: BLE001 - hotwords are optional
+            print(f"[hotwords] LLM selection unavailable: {error}", flush=True)
+            raw = ""
+        terms.extend(
+            llm_enrich.validate_hotwords(
+                llm_enrich.parse_hotword_response(raw),
+                session_context,
+                session_context,
+                OFFLINE_HOTWORDS_MAX,
+            )
+        )
+    seen: set[str] = set()
+    kept: list[str] = []
+    for term in terms:
+        key = " ".join(str(term).split()).lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        kept.append(" ".join(str(term).split()))
+        if len(kept) >= OFFLINE_HOTWORDS_MAX:
+            break
+    return " ".join(kept)
+
+
 async def refine_session(
     ws,
     state,
@@ -1443,11 +1502,60 @@ async def refine_session(
             "model": OFFLINE_MODEL,
         },
     )
+    asr_audio_path = Path(audio_path)
+    denoised_path = None
+    if OFFLINE_DENOISE == "afftdn":
+        try:
+            denoised_path = Path(
+                tempfile.mkdtemp(prefix="diar-denoise-")
+            ) / f"{Path(audio_path).stem}.afftdn.wav"
+            filter_spec = (
+                f"afftdn=nr={OFFLINE_DENOISE_NR}:nf={OFFLINE_DENOISE_NF}"
+            )
+            ffmpeg = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(audio_path), "-af", filter_spec,
+                "-ar", "16000", "-ac", "1", str(denoised_path),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, ffmpeg_err = await ffmpeg.communicate()
+            if ffmpeg.returncode == 0 and denoised_path.is_file():
+                asr_audio_path = denoised_path
+                await send(
+                    ws,
+                    {"type": "status", "stage": "refining",
+                     "component": "denoise",
+                     "message": f"afftdn nr={OFFLINE_DENOISE_NR:g} dB"},
+                )
+            else:
+                print(
+                    f"[denoise] ffmpeg failed: "
+                    f"{ffmpeg_err.decode('utf-8', 'replace')[-300:]}",
+                    flush=True,
+                )
+                denoised_path = None
+        except Exception as error:  # noqa: BLE001 - denoise is optional
+            print(f"[denoise] skipped: {error}", flush=True)
+            denoised_path = None
+
+    hotwords = ""
+    if OFFLINE_HOTWORDS:
+        hotwords = await _offline_hotwords(session_context)
+        if hotwords:
+            await send(
+                ws,
+                {"type": "status", "stage": "refining",
+                 "component": "hotwords",
+                 "message": f"{len(hotwords.split())} hotwords"},
+            )
+
     proc = await asyncio.create_subprocess_exec(
         OFFLINE_PYTHON,
         OFFLINE_SCRIPT,
         "--audio",
-        str(audio_path),
+        str(asr_audio_path),
         "--language",
         language,
         "--model",
@@ -1458,6 +1566,8 @@ async def refine_session(
         OFFLINE_COMPUTE,
         "--prompt",
         prompt or "",
+        "--hotwords",
+        hotwords,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -1511,6 +1621,8 @@ async def refine_session(
             proc.kill()
     finally:
         stderr_task.cancel()
+        if denoised_path is not None:
+            shutil.rmtree(denoised_path.parent, ignore_errors=True)
 
     if error or not entries:
         await send(

@@ -245,3 +245,70 @@ def validate_names(
             for speaker_id in speaker_ids:
                 valid.pop(speaker_id, None)
     return valid
+
+def build_hotword_messages(context: str, full_text: str, limit: int = 15) -> list[dict[str, str]]:
+    """Ask the LLM for domain terms worth biasing the ASR decoder towards.
+
+    Only terms that literally occur in the supplied material survive
+    :func:`validate_hotwords`, so the LLM cannot introduce vocabulary.
+    """
+    system = (
+        "Bạn là trợ lý ASR tiếng Việt. Nhiệm vụ: chọn tối đa "
+        f"{limit} thuật ngữ, tên riêng, tên dự án hoặc từ chuyên môn XUẤT HIỆN NGUYÊN VĂN "
+        "trong tài liệu/ngữ cảnh bên dưới, để làm hotword cho bộ nhận dạng giọng nói. "
+        "Không tạo từ mới, không dịch, không thêm từ đồng nghĩa. Ưu tiên từ dễ bị nghe sai. "
+        'Chỉ trả về JSON: {"hotwords":["...","..."]}'
+    )
+    user = (
+        "Ngữ cảnh cuộc họp:\n"
+        + (context.strip() or "(không có)")
+        + "\n\nTài liệu/văn bản tham chiếu:\n"
+        + (full_text.strip()[:6000] or "(không có)")
+        + "\n\nTrả về JSON."
+    )
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+
+def parse_hotword_response(raw: str) -> list[str]:
+    if not raw:
+        return []
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        return []
+    try:
+        payload = json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return []
+    items = payload.get("hotwords")
+    if not isinstance(items, list):
+        return []
+    return [str(item).strip() for item in items if str(item).strip()]
+
+
+def validate_hotwords(
+    proposed: Iterable[str], context: str, full_text: str, limit: int = 15
+) -> list[str]:
+    """Keep only short terms that appear verbatim in the source material."""
+    haystack = normalize(context + " " + full_text)
+    kept: list[str] = []
+    seen: set[str] = set()
+    for term in proposed:
+        cleaned = " ".join(str(term).split())
+        key = normalize(cleaned)
+        if not key or key in seen or len(key) < 3 or len(key.split()) > 4:
+            continue
+        if key not in haystack:
+            continue
+        seen.add(key)
+        kept.append(cleaned)
+        if len(kept) >= limit:
+            break
+    return kept

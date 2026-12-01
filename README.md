@@ -93,6 +93,20 @@ Word attribution: `WORD_AMBIGUOUS_MIN_PROB` (default 0.4) leaves an ambiguous
 overlap/boundary word unattributed when its ASR probability is low, instead of
 forcing it onto a speaker.
 
+Offline refinement options (all opt-in):
+
+- `OFFLINE_DENOISE=afftdn` runs ffmpeg `afftdn` before the final ASR pass only;
+  diarization and embeddings keep the original audio. `OFFLINE_DENOISE_NR`
+  (dB, default 12) is the strength knob, `OFFLINE_DENOISE_NF` the noise floor.
+  Measured on `vi_4spk_noisy_90` with large-v3: original WER 33.6 %, nr=6
+  34.4 %, nr=12 35.9 %, nr=18 33.6 % — no win, so it stays disabled by
+  default (`benchmark/results/asr/denoise_ab.json`).
+- `OFFLINE_HOTWORDS=1` passes glossary terms to the decoder as hotwords;
+  `LLM_HOTWORDS=1` additionally asks the LLM for up to
+  `OFFLINE_HOTWORDS_MAX` (default 15) terms. Every LLM term must appear
+  verbatim in the session context, and hotwords remain off by default because
+  faster-whisper was measured echoing a word list instead of transcribing.
+
 Offline MSDD configuration:
 
 - `REFINE_DIARIZER=auto|msdd|http|pyannote|nemotron|none` — final backend.

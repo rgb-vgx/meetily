@@ -1,0 +1,42 @@
+{
+  "audio": "test/synthetic/diar-bench/clips/vi_4spk_noisy_90.wav",
+  "model": "Systran/faster-whisper-large-v3",
+  "rows": [
+    {
+      "source": "original",
+      "nr": 0.0,
+      "nf": -25.0,
+      "wer": 0.3359,
+      "errors": 44,
+      "ref_tokens": 131,
+      "hyp_tokens": 130
+    },
+    {
+      "source": "afftdn nr=6",
+      "nr": 6.0,
+      "nf": -25.0,
+      "wer": 0.3435,
+      "errors": 45,
+      "ref_tokens": 131,
+      "hyp_tokens": 131
+    },
+    {
+      "source": "afftdn nr=12",
+      "nr": 12.0,
+      "nf": -25.0,
+      "wer": 0.3588,
+      "errors": 47,
+      "ref_tokens": 131,
+      "hyp_tokens": 131
+    },
+    {
+      "source": "afftdn nr=18",
+      "nr": 18.0,
+      "nf": -25.0,
+      "wer": 0.3359,
+      "errors": 44,
+      "ref_tokens": 131,
+      "hyp_tokens": 131
+    }
+  ]
+}
