@@ -3012,16 +3012,26 @@ async def handler(ws, path=None):
                 env=whisper_env,
             )
             procs.append(whisper)
-        else:
+        elif not ASR_STREAM_URL and not OFFLINE_ASR_URL:
+            # Only a real problem when no other ASR path exists: microservice
+            # mode streams drafts from nemo-speech and refines through the ASR
+            # service, so the local helper is not needed.
             await send(
                 ws,
                 {
                     "type": "status",
                     "stage": "warning",
                     "component": "whisper",
-                    "message": f"whisper helper missing ({WHISPER_BIN}); diarization only",
+                    "message": f"whisper helper missing ({WHISPER_BIN}); transcript disabled",
                 },
             )
+
+        # Remote services replace the local helpers' ready handshake; the UI
+        # waits for two components before it starts sending audio.
+        if use_http_live:
+            await send(ws, {"type": "status", "stage": "ready", "component": "diar"})
+        if ASR_STREAM_URL or OFFLINE_ASR_URL:
+            await send(ws, {"type": "status", "stage": "ready", "component": "whisper"})
 
         if not procs and not use_http_live:
             raise RuntimeError("no helpers available; build them with tools/diar-web/run.sh")
