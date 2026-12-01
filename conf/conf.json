@@ -27,17 +27,17 @@
   "asr": {
     "ASR_PORT": "8080",
     "OFFLINE_MODEL": "Systran/faster-whisper-large-v3",
-    "OFFLINE_DEVICE": "cpu",
-    "OFFLINE_COMPUTE": "int8"
+    "OFFLINE_DEVICE": "cuda",
+    "OFFLINE_COMPUTE": "float16"
   },
   "embed": {
     "EMBEDDING_PORT": "8080",
     "EMBEDDING_MODEL": "pyannote/wespeaker-voxceleb-resnet34-LM",
-    "EMBEDDING_DEVICE": "cpu"
+    "EMBEDDING_DEVICE": "cuda"
   },
   "diar": {
     "DIAR_PORT": "8080",
-    "DIAR_DEVICE": "cpu",
+    "DIAR_DEVICE": "cuda",
     "ASR_MODEL": "/models/nemo-cache/models/nvidia/nemotron-3.5-asr-streaming-0.6b/1c8deaecc64b91f034d73e08dd8b64625eb3395d/nemotron-3.5-asr-streaming-0.6b.q8_0.gguf",
     "DIAR_MODEL": "/models/nemo-cache/models/nvidia/Nemotron-3-Diarization/f667ed73aee57d40cc39428eb768b4fd87a0a29e/Nemotron-3-Diarization.q8_0.gguf"
   }
