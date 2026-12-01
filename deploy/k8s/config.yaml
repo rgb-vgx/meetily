@@ -14,6 +14,7 @@ data:
   # Offline path: whisper service for ASR, diar service for final diarization.
   OFFLINE_REFINE: "1"
   OFFLINE_ASR_URL: "http://meetily-asr:8080"
+  DIARIZATION_MODE: "offline"
   REFINE_DIARIZER: "auto"
   # Speaker linker embeds through the embedding service.
   SPEAKER_LINKER: "1"

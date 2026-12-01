@@ -19,6 +19,7 @@ LIVE_DIAR_HTTP_READY=1
 ASR_STREAM_URL=ws://meetily-diar:8080/v1/audio/transcriptions/realtime
 DIARIZATION_URL=http://meetily-diar:8080
 OFFLINE_ASR_URL=http://meetily-asr:8080
+DIARIZATION_MODE=offline      # final diarization uses full-file geometry
 EMBEDDING_URL=http://meetily-embed:8080
 ```
 
