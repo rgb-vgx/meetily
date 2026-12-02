@@ -394,6 +394,21 @@ Thời gian MSDD offline: 79–355 s/clip (206 s audio mất 355 s) — chỉ d�
 Cùng frontend fbank 80-dim, CMN; cluster utterance-level với oracle k nên DER chỉ để so sánh tương đối.
 ReDimNet2+/ResNet293 tốt hơn ResNet34 rõ rệt về EER; cần A/B trên giọng thật trước khi đổi mặc định.
 
+### A/B embedding trên live pipeline
+
+Chạy cùng clip qua dịch vụ web với hai backend embedding (cùng segmentation/endpointing, cùng
+linker embedding-only), thu các turn `diar-live` rồi chấm DER với RTTM tham chiếu:
+
+| Clip | ResNet34 DER | ReDimNet2+ DER | Turn giống nhau |
+|---|---|---|---|
+| vi_5spk_overlap_100 | 35.53% | 35.53% | 13/13 |
+| vi_4spk_fast_70 | 91.70% | 91.70% | 10/10 |
+
+Hai backend cho **cùng kết quả turn** trên các clip này: chênh lệch EER offline (11.2% vs 4.6%)
+không chuyển thành thay đổi nhãn ở mức utterance (mỗi completion thường chỉ một giọng, ngưỡng
+linker quyết định nhiều hơn chất lượng embedding). Chưa kết luận được lợi ích live; cần thử trên
+bản ghi họp thật dài hơn và/hoặc giảm ngưỡng để embedding có ảnh hưởng. Mặc định vẫn ResNet34.
+
 ### CDER (thấp hơn tốt hơn)
 
 | Clip | Nemotron | pyannote | MSDD | fused N+M | fused 3 |
