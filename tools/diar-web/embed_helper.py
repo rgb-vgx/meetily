@@ -55,6 +55,23 @@ class PyannoteBackend:
         return normalize(np.asarray(embedding))
 
 
+class OnnxWaveformBackend:
+    """ONNX speaker model that takes raw 16 kHz waveforms (e.g. ReDimNet2+)."""
+
+    def __init__(self, model_path: str, device: str) -> None:
+        import onnxruntime as ort
+
+        self.session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+        self.input_name = self.session.get_inputs()[0].name
+
+    def embed(self, audio: np.ndarray, sample_rate: int) -> np.ndarray:
+        if sample_rate != 16000:
+            raise ValueError("waveform backend expects 16 kHz audio")
+        feed = {self.input_name: np.asarray(audio, dtype=np.float32)[None, :]}
+        vector = self.session.run(None, feed)[0]
+        return normalize(np.asarray(vector).reshape(-1))
+
+
 class OnnxBackend:
     def __init__(self, model_path: str, device: str) -> None:
         import kaldi_native_fbank as knf
@@ -93,14 +110,21 @@ def build_backend(args):
     if backend == "auto":
         backend = "onnx" if args.model.lower().endswith(".onnx") else "pyannote"
     if backend == "onnx":
+        import onnxruntime as ort
+
+        session = ort.InferenceSession(args.model, providers=["CPUExecutionProvider"])
+        if session.get_inputs()[0].name == "waveform":
+            return OnnxWaveformBackend(args.model, args.device), "onnx-waveform"
         return OnnxBackend(args.model, args.device), "onnx"
+    if backend == "onnx-waveform":
+        return OnnxWaveformBackend(args.model, args.device), "onnx-waveform"
     return PyannoteBackend(args.model, args.device), "pyannote"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="pyannote/wespeaker-voxceleb-resnet34-LM")
-    parser.add_argument("--backend", choices=("auto", "pyannote", "onnx"), default="auto")
+    parser.add_argument("--backend", choices=("auto", "pyannote", "onnx", "onnx-waveform"), default="auto")
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
 

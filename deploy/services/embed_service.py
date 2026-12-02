@@ -101,7 +101,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=os.environ.get(
         "EMBEDDING_MODEL", "pyannote/wespeaker-voxceleb-resnet34-LM"))
-    parser.add_argument("--backend", choices=("auto", "pyannote", "onnx"),
+    parser.add_argument("--backend", choices=("auto", "pyannote", "onnx", "onnx-waveform"),
                         default=os.environ.get("EMBEDDING_BACKEND", "auto"))
     parser.add_argument("--device", default=os.environ.get("EMBEDDING_DEVICE", "cpu"))
     parser.add_argument("--host", default=os.environ.get("EMBEDDING_HOST", "0.0.0.0"))
