@@ -361,6 +361,52 @@ Test trên đoạn 120 s của bản ghi thật: transcript đúng nội dung sa
 4 lượt relabel chạy trong lúc stream, tổng 10 dòng được pyannote xác nhận/sửa. Cần đo thêm
 độ chính xác (đối chiếu tay) trước khi bật mặc định.
 
+## 10.15. Ba thí nghiệm 2026-12-02 (fusion, embedding, CDER)
+
+Scripts: `benchmark/scripts/experiments_2026-12-02/`. Clip: vi_5spk_overlap_100, vi_94, stress10,
+ES2011a_300; phép đo DER collar 0.25, overlap được tính; CDER theo CDER_Metric (SpeechClub).
+
+### Fusion (DOVER-Lap)
+
+| Hệ | Weighted DER | Macro DER | Lệch số speaker |
+|---|---|---|---|
+| Nemotron offline | 24.23% | 19.73% | -3 |
+| pyannote 3.1 (oracle k) | 38.47% | 35.61% | -1 |
+| MSDD telephonic (oracle k) | 18.34% | 15.70% | 0 |
+| fused pyannote+Nemotron | 24.74% | 20.31% | -2 |
+| fused pyannote+MSDD | 21.93% | 18.04% | 0 |
+| fused Nemotron+MSDD | 17.58% | 15.07% | 0 |
+| **fused 3 hệ (hungarian)** | **15.38%** | **12.44%** | **0** |
+
+MSDD là hệ đơn tốt nhất và khớp số speaker; fusion 3 hệ giảm thêm ~3 điểm DER.
+DOVER-Lap 1.3.1 lỗi với 3 input ở label mapping `greedy`; dùng `--label-mapping hungarian`.
+Thời gian MSDD offline: 79–355 s/clip (206 s audio mất 355 s) — chỉ dùng cho final.
+
+### Embedding bake-off (EER + clustering DER)
+
+| Model | EER | Cluster DER (macro, 6 clip) |
+|---|---|---|
+| WeSpeaker ResNet34 (đang dùng) | 11.18% | 21.14% |
+| WeSpeaker ResNet293 | 6.96% | 17.23% |
+| CAM++ (voxceleb ONNX) | 7.02% | 23.98% |
+| ReDimNet2+ (ONNX) | **4.58%** | **17.23%** |
+
+Cùng frontend fbank 80-dim, CMN; cluster utterance-level với oracle k nên DER chỉ để so sánh tương đối.
+ReDimNet2+/ResNet293 tốt hơn ResNet34 rõ rệt về EER; cần A/B trên giọng thật trước khi đổi mặc định.
+
+### CDER (thấp hơn tốt hơn)
+
+| Clip | Nemotron | pyannote | MSDD | fused N+M | fused 3 |
+|---|---|---|---|---|---|
+| vi_5spk_overlap_100 | 0.000 | 0.818 | 0.091 | 0.091 | 0.182 |
+| vi_94 | 0.308 | 0.000 | 0.000 | 0.231 | 0.077 |
+| stress10 | 0.375 | 0.875 | 0.125 | 0.229 | 0.292 |
+| ES2011a_300 | 0.556 | 1.333 | 2.222 | 1.185 | 2.074 |
+
+CDER và DER không luôn cùng hướng (Nemotron tốt ở CDER clip overlap nhưng DER 2.41% so với MSDD 11.98%);
+nên báo cáo cả hai. DiarizationLM chưa chạy: cần checkpoint/JAX stack và reference word-speaker
+(forced alignment) — để giai đoạn sau; substitute hiện có là LLM naming evidence-constrained.
+
 ## 11. Khuyến nghị cập nhật
 
 1. **P0**: xây gold set thật + annotation entity/action; cross-session enrollment với 2–3 mẫu/người.
